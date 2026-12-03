@@ -110,11 +110,18 @@ resource "aws_iam_role_policy" "lambda_pipeline" {
         ]
       },
       {
-        Effect = "Allow"
-        Action = [
-          "states:StartExecution",
-          "states:DescribeExecution"
-        ]
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = aws_sqs_queue.validate_failures.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["states:StartExecution"]
+        Resource = aws_sfn_state_machine.pipeline.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["states:DescribeExecution"]
         Resource = "${replace(aws_sfn_state_machine.pipeline.arn, ":stateMachine:", ":execution:")}:*"
       },
       {

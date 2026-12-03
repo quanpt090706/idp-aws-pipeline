@@ -132,6 +132,24 @@ def _table():
     return boto3.resource("dynamodb").Table(os.environ["DOCUMENTS_TABLE"])
 
 
+def _s3_client():
+    """Tạo S3 client với endpoint theo vùng để URL ký không bị redirect 307."""
+    region = (
+        os.environ.get("AWS_REGION")
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or "ap-southeast-1"
+    )
+    return boto3.client(
+        "s3",
+        region_name=region,
+        endpoint_url=f"https://s3.{region}.amazonaws.com",
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "virtual"},
+        ),
+    )
+
+
 def _create(event, user_id):
     name, doc_type, content_type = _upload_input(_body(event))
     document_id = str(uuid.uuid4())
@@ -143,7 +161,7 @@ def _create(event, user_id):
         "Bucket": bucket, "Key": key, "ContentType": content_type,
         "IfNoneMatch": "*",
     }
-    url = boto3.client("s3", config=Config(signature_version="s3v4")).generate_presigned_url(
+    url = _s3_client().generate_presigned_url(
         "put_object", Params=params, ExpiresIn=900, HttpMethod="PUT"
     )
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

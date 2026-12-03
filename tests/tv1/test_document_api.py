@@ -84,6 +84,14 @@ def test_create_record_before_upload_and_sign_unique_put(aws):
     assert second != doc["document_id"]
 
 
+def test_presigned_url_uses_regional_endpoint(aws, monkeypatch):
+    """Endpoint toàn cầu trả 307 và làm browser chặn CORS khi upload."""
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-1")
+    url = create()[1]["upload_url"]
+    assert "test-upload.s3.ap-southeast-1.amazonaws.com/" in url
+    assert "test-upload.s3.amazonaws.com/" not in url
+
+
 @pytest.mark.parametrize("filename,doc_type,content_type,code", [
     ("../a.pdf", "INVOICE", "application/pdf", "INVALID_FILE_NAME"),
     ("a\\b.pdf", "INVOICE", "application/pdf", "INVALID_FILE_NAME"),

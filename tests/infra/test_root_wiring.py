@@ -80,6 +80,44 @@ def test_lambda_role_can_consume_queue_and_start_execution():
     ):
         assert action in policy
 
+    # StartExecution cần quyền trên state machine, không phải execution ARN.
+    start_block = _between(policy, '"states:StartExecution"', "},")
+    assert "Resource = aws_sfn_state_machine.pipeline.arn" in start_block
+    assert ":execution:" not in start_block
+
+    describe_block = _between(policy, '"states:DescribeExecution"', "},")
+    assert '":execution:")}:*"' in describe_block
+
+
+def test_validate_failures_queue_and_failure_destination():
+    sqs_source = _read("sqs.tf")
+    assert 'resource "aws_sqs_queue" "validate_failures"' in sqs_source
+    assert '"${local.name_prefix}-validate-failures"' in sqs_source
+    assert "message_retention_seconds = 1209600" in sqs_source
+
+    lambda_source = _read("lambda.tf")
+    validate_block = _between(
+        lambda_source,
+        'resource "aws_lambda_function" "validate"',
+        'resource "aws_lambda_function" "workflow_starter"',
+    )
+    assert 'resource "aws_lambda_function_event_invoke_config" "validate"' in validate_block
+    assert "maximum_retry_attempts" in validate_block
+    assert "maximum_event_age_in_seconds" in validate_block
+    assert "destination = aws_sqs_queue.validate_failures.arn" in validate_block
+
+    policy = _between(
+        _read("iam.tf"),
+        'resource "aws_iam_role_policy" "lambda_pipeline"',
+        'resource "aws_iam_role_policy" "workflow"',
+    )
+    assert "sqs:SendMessage" in policy
+    assert "aws_sqs_queue.validate_failures.arn" in policy
+
+    alarms_source = _read("alarms.tf")
+    assert 'resource "aws_cloudwatch_metric_alarm" "validate_failures_visible"' in alarms_source
+    assert "aws_sqs_queue.validate_failures.name" in alarms_source
+
 
 def test_documents_table_has_status_and_type_indexes_and_pitr():
     block = _between(

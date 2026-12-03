@@ -21,7 +21,8 @@ terraform {
 }
 
 provider "aws" {
-  region = var.aws_region
+  region  = var.aws_region
+  profile = var.aws_profile
 
   # Tự động gắn tag cho TẤT CẢ các tài nguyên AWS do Terraform tạo ra:
   default_tags {

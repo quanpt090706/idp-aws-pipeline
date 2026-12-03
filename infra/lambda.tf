@@ -98,6 +98,20 @@ resource "aws_lambda_function" "validate" {
   }
 }
 
+# Lưu S3 event gốc khi Validate lỗi hệ thống sau khi Lambda retry hết lượt,
+# để có thể điều tra và phát lại thay vì mất sự kiện.
+resource "aws_lambda_function_event_invoke_config" "validate" {
+  function_name                = aws_lambda_function.validate.function_name
+  maximum_retry_attempts       = 2
+  maximum_event_age_in_seconds = 3600
+
+  destination_config {
+    on_failure {
+      destination = aws_sqs_queue.validate_failures.arn
+    }
+  }
+}
+
 # 4. Lambda Workflow Starter (TV2): nhận message từ SQS và khởi động Step Functions
 resource "aws_lambda_function" "workflow_starter" {
   function_name    = "${local.name_prefix}-workflow-starter"

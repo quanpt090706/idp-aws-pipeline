@@ -67,6 +67,21 @@ output "sqs_dlq_arn" {
   value       = aws_sqs_queue.ingestion_dlq.arn
 }
 
+output "sqs_validate_failures_name" {
+  description = "Tên hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.name
+}
+
+output "sqs_validate_failures_url" {
+  description = "URL hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.url
+}
+
+output "sqs_validate_failures_arn" {
+  description = "ARN hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.arn
+}
+
 # --- 3. Data Layer (DynamoDB) ---
 output "dynamodb_documents_table_name" {
   description = "Tên bảng DynamoDB chính lưu tài liệu đã bóc tách"
