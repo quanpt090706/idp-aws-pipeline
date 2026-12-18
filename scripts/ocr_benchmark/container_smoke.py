@@ -14,7 +14,7 @@ from lambdas.parse.handler import _result_status
 from lambdas.parse.parsers import parse_invoice_vi
 
 root = Path(sys.argv[1])
-samples = json.loads((root / "ground_truth.json").read_text())["samples"]
+samples = json.loads((root / "ground_truth.json").read_text(encoding="utf-8"))["samples"]
 print(json.dumps({"init_ms": round(1000 * (time.perf_counter() - start))}))
 for index, typ in [(0, "pdf"), (0, "pdf"), (12, "scan"), (12, "scan"), (24, "pdf"), (36, "image")]:
     sample = samples[index]

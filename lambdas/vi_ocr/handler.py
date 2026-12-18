@@ -3,8 +3,12 @@
 import io
 import json
 import os
-import resource
 import time
+
+try:
+    import resource
+except ImportError:
+    resource = None
 
 import boto3
 import pymupdf
@@ -135,6 +139,9 @@ def lambda_handler(event, context):
     result = process(event)
     print(json.dumps({
         "route": result["route"], "elapsed_ms": round((time.monotonic() - start) * 1000),
-        "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
+        "peak_rss_mib": (
+            round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+            if resource is not None else None
+        ),
     }))
     return result

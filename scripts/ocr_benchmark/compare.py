@@ -96,7 +96,7 @@ def main():
                   child_peak_mib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024,
                   references={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in refs},
                   summary={k: summarize(v) for k, v in groups.items()}, documents=rows)
-    (output / f"{name}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    (output / f"{name}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
