@@ -41,6 +41,33 @@ Lần rà soát trước dùng Python 3.13.14 cho test local. Lambda dùng Pytho
 Layer AWS SDK của stack chung được build bằng `python scripts/build_lambda_layer.py` với wheel Linux x86_64 cho Python 3.12.
 Test Moto dùng dữ liệu giả/magic bytes; cần mẫu PDF/JPG/PNG ẩn danh thực sự đọc được để test AWS/OCR.
 
+## Kiểm thử thật trên AWS ngày 19/12/2026
+
+Stack `idp-dev` của nhóm ở ap-southeast-1. Chỉ cập nhật Lambda `idp-dev-validate` (code từ commit `e9a3dcb`,
+pypdf đóng gói kèm, bộ nhớ 128 → 256 MB) bằng `aws lambda update-function-code`; không chạy Terraform vì state
+nằm trên máy người triển khai. Bản cũ được tải về trước khi cập nhật để khôi phục nếu cần.
+
+Chỉ chạy các ca bị từ chối để không gọi Textract. Mỗi ca tạo bản ghi `UPLOAD_PENDING`, upload lên bucket thật,
+đọc trạng thái trong DynamoDB và kiểm tra không có execution Step Functions; xong thì xóa object và bản ghi.
+
+| File | Kết quả | Thời gian tới REJECTED (đo theo chu kỳ đọc 3 giây) |
+|---|---|---|
+| unsupported.exe | UNSUPPORTED_EXTENSION | 4.3 s |
+| empty.pdf | FILE_EMPTY | 4.3 s |
+| fake.jpg (chữ thường, đuôi .jpg) | CONTENT_MISMATCH | 4.3 s |
+| mismatch.pdf (byte PNG) | CONTENT_MISMATCH | 4.2 s |
+| oversize.pdf (> 10 MiB) | FILE_TOO_LARGE | 4.1 s |
+| corrupt.pdf | PDF_CORRUPT | 9.1 s |
+| encrypted.pdf (RC4-128) | PDF_ENCRYPTED | 8.1 s |
+| declared.pdf (PDF thật, khai image/png) | CONTENT_TYPE_MISMATCH | 4.0 s |
+
+8/8 đạt, không ca nào tạo execution. Sau lượt chạy: `validate-failures`, `ingestion-dlq` và `processing-queue`
+đều 0 message; log validate trong 15 phút không có ERROR, Traceback hay timeout. Bộ nhớ dùng tối đa 147–148 MB ở
+hai lần chạy đầu (khởi động lạnh có nạp pypdf), 97 MB ở các lần sau, nên mức 128 MB cũ không đủ cho bước kiểm tra PDF.
+
+Chưa chạy trên AWS: file hợp lệ đi tiếp vào Textract (tốn phí), retry/DLQ bằng fault injection, sự kiện S3 trùng.
+Các ca này đã có test tích hợp với Moto trong `tests/integration/test_ingestion_resilience.py`.
+
 ## Trạng thái từng bước
 
 | Bước trong hướng dẫn | Đã triển khai / bằng chứng | Phần còn cần |
