@@ -59,6 +59,14 @@ remain until a separately agreed cleanup policy is implemented.
 
 - `GET /documents?limit=20&cursor=...` returns `{documents:[],next_cursor:null}`.
   Limit is 1–100. The opaque cursor is scoped to the authenticated user.
+  The list is ordered by `created_at` descending via `GSI-user-created`.
+  New records store `created_at` as fixed-width UTC (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), so string
+  order equals time order between them. Records written before this change may lack the
+  fractional part; within the same second such a row (`...10:00:00Z`) sorts ahead of a newer
+  `...10:00:00.123456Z` row. Rewrite legacy `created_at` values if strict order matters for old data.
+  Cursors issued before this change (`{PK,SK}` only) are rejected with `400 INVALID_CURSOR`;
+  the browser must reload the first page. With AWS Academy `LabRole`, confirm the role allows
+  `dynamodb:Query` on `<documents table ARN>/index/GSI-user-created` before deploying.
 - `GET /documents/{document_id}` returns `{document:{...}}` or 404, including
   for another user's document.
 
