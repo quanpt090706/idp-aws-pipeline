@@ -28,6 +28,15 @@ resource "aws_lambda_function" "vi_ocr" {
   memory_size   = 3008
   timeout       = 300
 
+  logging_config {
+    log_format = "Text"
+    log_group  = aws_cloudwatch_log_group.lambda["vi-ocr"].name
+  }
+
+  tracing_config {
+    mode = var.enable_xray ? "Active" : "PassThrough"
+  }
+
   environment {
     variables = {
       DOCUMENTS_TABLE      = aws_dynamodb_table.documents.name
