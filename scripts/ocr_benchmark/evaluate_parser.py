@@ -2,10 +2,16 @@
 
 from collections import Counter
 from pathlib import Path
+import argparse
 import json
+import sys
 import unicodedata
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from lambdas.parse import parse_invoice_vi
+from lambdas.parse.parsers.inspection import inspect_document, ocr_text, resolve_invoice_date
 
 ROOT = Path("tests/samples/ocr/benchmark_vi")
 OUTPUT = ROOT / "parser"
@@ -18,7 +24,85 @@ def normalized(value):
     return value
 
 
-def main():
+def score_run(run, manifest):
+    from lambdas.parse.handler import _result_status
+
+    samples = {sample["id"]: sample for sample in manifest["samples"]}
+    if len(samples) != len(manifest["samples"]):
+        raise ValueError("Manifest contains duplicate sample ids")
+    if "samples" in run:
+        documents = run["samples"]
+    else:
+        documents = {doc["id"]: doc for doc in run["documents"]}
+        if len(documents) != len(run["documents"]):
+            raise ValueError("Run contains duplicate sample ids")
+    if not documents:
+        raise ValueError("Run contains no OCR samples")
+    unknown = [key for key in documents if key not in samples]
+    if unknown:
+        raise ValueError("Run ids missing from manifest: " + ", ".join(unknown))
+
+    groups = {"standard": [], "expected_review": []}
+    for key, doc in documents.items():
+        sample = samples[key]
+        raw = {"pages": doc["pages"]}
+        signals = inspect_document(ocr_text(raw))
+        handwritten = sample.get("handwritten", False)
+        pdf_text = doc.get("route") == "PDF_TEXT"
+        auto = parse_invoice_vi(raw, requested_date_order="AUTO", date_evidence=signals.date_orders,
+                                handwritten=handwritten)
+        auto["warnings"].extend(signals.warnings("AUTO", "INVOICE"))
+        known = parse_invoice_vi(raw, date_order="DMY", handwritten=handwritten)
+        fields = sample["fields"]
+        printed = sample.get("printed_fields", fields)
+        scored = [field for field in PRIMARY[:3] if field in printed and fields.get(field) is not None]
+        row = {"id": key, "auto_review": pdf_text or _result_status(auto) == "NEEDS_REVIEW"}
+        for mode, result in (("AUTO", auto), ("Known DMY", known)):
+            checks = {field: normalized(result["extracted"][field]) == normalized(fields[field])
+                      for field in scored}
+            if len(scored) == 3:
+                checks["joint"] = all(checks.values())
+            row[mode] = checks
+
+        # Use reference text to identify expected date review independently of OCR errors.
+        expected_review = sample.get("expected_review", False) or handwritten or pdf_text
+        printed_date = sample.get("printed_fields", {}).get("invoice_date")
+        if isinstance(printed_date, str):
+            evidence = inspect_document(sample.get("reference_lines", [])).date_orders
+            _, warning = resolve_invoice_date(printed_date, None, "AUTO", evidence)
+            expected_review = expected_review or (warning is not None and warning.get("severity") != "INFO")
+        groups["expected_review" if expected_review else "standard"].append(row)
+    return groups
+
+
+def format_scores(groups):
+    report = []
+    for group, label in (("standard", "Standard cases"), ("expected_review", "Expected review cases")):
+        rows = groups[group]
+        review_ids = [row["id"] for row in rows if row["auto_review"]]
+        report.extend([
+            f"## {label} ({len(rows)})",
+            "",
+            "| Field | AUTO exact | Known DMY exact |",
+            "|---|---:|---:|",
+        ])
+        for field in (*PRIMARY[:3], "joint"):
+            totals = []
+            for mode in ("AUTO", "Known DMY"):
+                matches = [row[mode][field] for row in rows if field in row[mode]]
+                totals.append(f"{sum(matches)}/{len(matches)}")
+            name = "Joint exact match" if field == "joint" else field
+            report.append(f"| {name} | {totals[0]} | {totals[1]} |")
+        report.extend(["", f"AUTO needs review {len(review_ids)}/{len(rows)}"])
+        if group == "expected_review":
+            for row in rows:
+                status = "NEEDS_REVIEW" if row["auto_review"] else "SUCCEEDED"
+                report.append(f"- {row['id']} — {status}")
+        report.append("")
+    return "\n".join(report)
+
+
+def legacy_report():
     data = json.loads((OUTPUT / "transformer-prep.json").read_text(encoding="utf-8"))
     documents = {doc["id"]: doc for doc in data["documents"]}
     counts = Counter()
@@ -96,6 +180,24 @@ def main():
         encoding="utf-8",
     )
     print("\n".join(report))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    args = parser.parse_args()
+    if args.run is None and args.manifest is None:
+        legacy_report()
+        return
+    if args.run is None or args.manifest is None:
+        parser.error("--run and --manifest must be supplied together")
+    try:
+        run = json.loads(args.run.read_text(encoding="utf-8"))
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        print(format_scores(score_run(run, manifest)))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
