@@ -7,7 +7,7 @@ from moto import mock_aws
 
 from config import Settings
 from handler import Dependencies, MissingDocumentError, process_object
-from helpers import PDF_BYTES, make_s3_event
+from helpers import PDF_BYTES, content_type_of, make_s3_event
 from repository import DocumentRepository
 from s3_event import parse_s3_event
 
@@ -43,7 +43,7 @@ def aws_case():
         yield deps, table
 
 
-def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True):
+def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True, content_type=None):
     deps, table = aws_case
     key = f"uploads/test-user-1/{DOC_ID}/{file_name}"
     if create_record:
@@ -53,7 +53,8 @@ def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True
             "file_name": file_name, "document_type": "INVOICE",
             "status": "UPLOAD_PENDING",
         })
-    put = deps.s3.put_object(Bucket=BUCKET, Key=key, Body=body)
+    put = deps.s3.put_object(Bucket=BUCKET, Key=key, Body=body,
+                             ContentType=content_type or content_type_of(file_name))
     event = make_s3_event(BUCKET, key, len(body), etag=put["ETag"].strip('"'))
     return parse_s3_event(event)[0]
 
