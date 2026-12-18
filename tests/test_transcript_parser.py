@@ -25,6 +25,21 @@ class TranscriptParserTest(unittest.TestCase):
 
         self.assertEqual(parse_transcript(self.raw), expected)
 
+    def test_discarded_subject_warning_uses_collection_path(self) -> None:
+        blocks = {block.get("Id"): block for block in self.raw["Blocks"]}
+        for block_id in ("word-21", "word-221", "word-222"):
+            blocks[block_id]["Text"] = ""
+        blocks["word-24"]["Text"] = "unreadable"
+
+        result = parse_transcript(self.raw)
+
+        self.assertEqual([subject["code"] for subject in result["extracted"]["subjects"]], ["CS102"])
+        warning_details = [
+            (warning["code"], warning["field"], warning.get("source_row"))
+            for warning in result["warnings"]
+        ]
+        self.assertEqual(warning_details, [("INVALID_SUBJECT_VALUE", "subjects", 2)])
+
     def test_missing_student_and_incomplete_subject_do_not_crash(self) -> None:
         raw = copy.deepcopy(self.raw)
         blocks = {block.get("Id"): block for block in raw["Blocks"]}

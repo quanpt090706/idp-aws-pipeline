@@ -13,6 +13,7 @@ from .common import (
     LOW_CONFIDENCE_THRESHOLD,
     DateOrder,
     average_confidence,
+    date_candidates,
     detect_currency,
     make_warning,
     parse_number,
@@ -59,6 +60,7 @@ def _rows(page: list[dict[str, Any]]) -> Iterable[list[Cell]]:
 
 
 SELLER = re.compile(r"^(?:ten (?:don vi )?nguoi ban|(?:ten )?don vi ban(?: hang)?|nguoi ban(?: hang)?|nha cung cap)\b")
+SELLER_METADATA = re.compile(r"^(?:ma so thue|mst|dia chi|(?:so )?dien thoai|so tai khoan|fax|e-?mail)\b")
 BUSINESS = re.compile(r"^(?:cong ty|doanh nghiep|cua hang|ho kinh doanh|dai ly|trung tam|sieu thi|nha hang|nha sach)\b")
 NUMBER = re.compile(r"^(?:so hoa don|so hd|ma hoa don|so:)\s*[:#]?\s*([a-z0-9./-]*\d[a-z0-9./-]*)$")
 HEADER_ID = re.compile(r"[A-Z]{2,10}[-.][A-Z0-9]*\d[A-Z0-9]*")
@@ -152,8 +154,10 @@ def _seller(rows: list[list[Cell]], index: int) -> tuple[str, float | None] | No
         return first.text, first.score
     if (seller or business) and index + 1 < len(rows):
         below = rows[index + 1][0]
+        below_label = _fold(below.text)
         if (abs(below.x - first.x) < first.height and below.y - first.y < 3 * first.height
-                and ":" not in below.text and not _fold(below.text).startswith(("hoa don", "ngay", "khach hang"))):
+                and ":" not in below.text and not below_label.startswith(("hoa don", "ngay", "khach hang"))
+                and not SELLER_METADATA.match(below_label)):
             return below.text, below.score
     return None
 
@@ -186,13 +190,20 @@ def parse_invoice_vi(
         fields[field] = value
         scores[field] = score
 
-    def read_date(raw: str, score: float | None) -> None:
-        cleaned = re.sub(r"(\d)[.,](?=\s+(?:thang|nam))", r"\1", _fold(raw))
+    def read_date(raw: str, score: float | None, *, require_complete: bool = False) -> bool:
+        cleaned = _fold(raw)
+        if re.search(r"\bthang\b", cleaned) and not cleaned.startswith("ngay "):
+            raw = "Ngày " + raw
+            cleaned = "ngay " + cleaned
+        cleaned = re.sub(r"(\d)[.,](?=\s+(?:thang|nam))", r"\1", cleaned)
+        if require_complete and not date_candidates(cleaned):
+            return False
         value, warning = resolve_invoice_date(cleaned, date_order, requested_date_order, date_evidence)
         if warning:
             warnings.append({**warning, "raw_value": raw})
         if value is not None:
             record("invoice_date", value, score)
+        return True
 
     for page_index, page in enumerate(document["pages"]):
         rows = list(_rows(page))
@@ -231,13 +242,13 @@ def parse_invoice_vi(
                 if not any(w["code"] == "INCOMPLETE_LINE_ITEM" for w in warnings):
                     warnings.append(make_warning("INCOMPLETE_LINE_ITEM", "items", "Check table layout and values."))
                 table = len(row) >= 3
-            date = DATE.match(label)
-            if date:
-                raw = text[date.end():]
-                if re.search(r"\bthang\b", label) and not _fold(raw).startswith("ngay "):
-                    raw = "Ngày " + raw
-                read_date(raw, score)
-                continue
+            has_cell_date = False
+            for cell in row:
+                date = DATE.match(_fold(cell.text))
+                if date and read_date(cell.text[date.end():], cell.score, require_complete=len(row) > 1):
+                    has_cell_date = True
+            if not has_cell_date and (date := DATE.match(label)):
+                read_date(text[date.end():], score)
             if label.startswith(("don vi tien te", "tien te", "loai tien")):
                 record("currency", detect_currency(text) or ("VND" if label.endswith(" dong") else None), score)
             if label.startswith(("khach hang", "nguoi mua", "don vi mua", "ho ten nguoi mua", "ho va ten khach")):

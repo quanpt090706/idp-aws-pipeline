@@ -191,6 +191,7 @@ def _extract_subjects(
                 "confidence": 0.0,
             }
             field_confidences: dict[str, float] = {}
+            row_warnings: list[dict[str, Any]] = []
             for column_number, field_name in header_map.items():
                 text, confidence = row.get(column_number, ("", 0.0))
                 if not text.strip():
@@ -199,13 +200,12 @@ def _extract_subjects(
                 if field_name in {"credits", "score"}:
                     value = parse_number(value)
                     if value is None:
-                        warnings.append(
+                        row_warnings.append(
                             make_warning(
                                 "INVALID_SUBJECT_VALUE",
-                                f"subjects[{len(subjects)}].{field_name}",
+                                field_name,
                                 "A transcript cell could not be normalized as a number.",
                                 raw_value=text,
-                                row=row_number,
                             )
                         )
                         continue
@@ -213,10 +213,18 @@ def _extract_subjects(
                 field_confidences[field_name] = confidence
 
             if all(subject[field] is None for field in REQUIRED_SUBJECT_FIELDS):
+                for warning in row_warnings:
+                    warning["field"] = "subjects"
+                    warning["source_row"] = row_number
+                warnings.extend(row_warnings)
                 continue
 
             subject["confidence"] = average_confidence(field_confidences.values())
             subject_index = len(subjects)
+            for warning in row_warnings:
+                warning["field"] = f"subjects[{subject_index}].{warning['field']}"
+                warning["row"] = row_number
+            warnings.extend(row_warnings)
             for field_name in REQUIRED_SUBJECT_FIELDS:
                 field_path = f"subjects[{subject_index}].{field_name}"
                 if subject[field_name] is None:

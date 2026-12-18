@@ -10,24 +10,45 @@ from typing import Iterable
 from .common import DateOrder, date_candidates, make_warning, normalize_label
 
 
-# Headings are strong signals. Require two distinct ordinary labels otherwise.
+# Match full heading lines. Require two distinct ordinary labels otherwise.
 KEYWORDS = {
     ("vi", "INVOICE"): (
-        ("hoa don", "phieu thanh toan"),
+        r"hoa don(?: gia tri gia tang| gtgt| vat| ban le| ban hang| dien tu)*|phieu thanh toan",
         ("tong tien", "tong cong", "don gia", "thanh tien", "thue gtgt", "don vi ban", "ma so thue"),
     ),
     ("en", "INVOICE"): (
-        ("invoice", "receipt"),
+        r"(?:(?:tax|vat|sales|commercial|pro forma) )?invoice(?: vat)?|(?:sales |payment )?receipt",
         ("amount due", "total", "subtotal", "unit price", "tax", "bill to", "payment terms"),
     ),
     ("vi", "TRANSCRIPT"): (
-        ("bang diem", "ket qua hoc tap"),
+        r"(?:bang diem|ket qua hoc tap)"
+        r"(?: hoc ky(?: [0-9]+| i{1,3})?| hk ?(?:[0-9]+|i{1,3})| tich luy| toan khoa)?",
         ("mssv", "ma sinh vien", "ten mon", "ma mon", "tin chi", "hoc ky", "nam hoc"),
     ),
     ("en", "TRANSCRIPT"): (
-        ("transcript", "report card"),
+        r"(?:academic |official |unofficial )*transcript(?: of records)?|report card",
         ("student id", "student name", "credits", "course code", "semester", "grade", "academic year"),
     ),
+}
+
+ENGLISH_HEADING_TAIL = (
+    r"(?:\s*[:–—-]\s*|\s+|(?=#))"
+    r"(?:(?:no\b\.?\s*[:#]?|#)\s*[a-z0-9]+(?:[./_-][a-z0-9]+)*"
+    r"|(?=[a-z0-9./_-]*\d)[a-z0-9]+(?:[./_-][a-z0-9]+)*(?:\s*[/–—-]\s*\d+)?"
+    r"|(?:fall|spring|summer|winter|semester|term)(?:\s+\d+(?:\s*[/–—-]\s*\d+)?)*)"
+)
+
+HEADING_TAILS = {
+    ("vi", "INVOICE"): (
+        r"(?:\s*[:–—-]\s*|\s+)(?:so|ky hieu)(?:\s*:\s*|\s+)"
+        r"(?=[a-z0-9./_-]*[0-9])[a-z0-9]+(?:[./_-][a-z0-9]+)*"
+    ),
+    ("vi", "TRANSCRIPT"): (
+        r"(?:\s*[:–—-]\s*|\s+)(?:nam hoc(?:\s*:\s*|\s+))?"
+        r"[0-9]{4}\s*[/–—-]\s*[0-9]{4}"
+    ),
+    ("en", "INVOICE"): ENGLISH_HEADING_TAIL,
+    ("en", "TRANSCRIPT"): ENGLISH_HEADING_TAIL,
 }
 
 
@@ -47,7 +68,8 @@ def ocr_text(raw: dict) -> Iterable[str]:
         for field in expense.get("SummaryFields", []):
             label = (field.get("LabelDetection") or {}).get("Text", "")
             value = (field.get("ValueDetection") or {}).get("Text", "")
-            yield f"{label} {value}"
+            if label.strip():  # giá trị không có nhãn (VENDOR_NAME...) không phải tiêu đề tài liệu
+                yield f"{label} {value}"
     for page in raw.get("pages", []):
         for line in page:
             yield line["text"]
@@ -95,14 +117,47 @@ RELATED_DATE = re.compile(
 FORMAT = re.compile(r"\b(dd|mm|yyyy)([./-])(mm|dd)\2(yyyy|dd)\b")
 
 
+def _heading_matches(heading: str) -> set[tuple[str, str]]:
+    label = "" if re.search(r"[:/|]", heading) else normalize_label(heading)
+    heading_text = " ".join(heading.split())
+    return {
+        key for key, (pattern, _) in KEYWORDS.items()
+        if re.fullmatch(pattern, label)
+        or re.fullmatch(rf"(?:{pattern}){HEADING_TAILS[key]}", heading_text)
+    }
+
+
 def inspect_document(lines: Iterable[str]) -> Inspection:
-    text = " ".join(lines).lower().replace("đ", "d")
+    text = "\n".join(lines).lower().replace("đ", "d")
     folded = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    headings = set()
+    for line in folded.splitlines():
+        trailing = re.search(r"\s*\(([^()]*)\)\s*$", line)
+        # "Hóa đơn số 1 (Invoice No. A1)": phần trong ngoặc là tiêu đề trọn vẹn thì tính kèm,
+        # nhưng chỉ khi phần trước ngoặc cũng là tiêu đề (tránh "Xem chi tiết (invoice)").
+        extra = _heading_matches(trailing[1].strip().removesuffix(":")) if trailing else set()
+        heading = (line[:trailing.start()] if trailing else line).strip().removesuffix(":")
+        # Try complete headings before splitting slashes inside IDs and dates.
+        candidates = [[heading]]
+        candidates.extend(
+            [heading[:separator.start()], heading[separator.end():]]
+            for separator in re.finditer(r"[/|]", heading)
+        )
+        if len(candidates) > 2:
+            candidates.append(re.split(r"[/|]", heading))
+        for parts in candidates:
+            matches = [_heading_matches(part) for part in parts]
+            if all(matches):
+                headings.update(key for match in matches for key in match)
+                headings.update(extra)
+                break
+
+    folded = " ".join(folded.splitlines())
     words = f" {normalize_label(folded)} "
     languages = set()
     types = set()
-    for (language, kind), (titles, labels) in KEYWORDS.items():
-        if any(f" {title} " in words for title in titles) or sum(
+    for (language, kind), (_, labels) in KEYWORDS.items():
+        if (language, kind) in headings or sum(
             f" {label} " in words for label in labels
         ) >= 2:
             languages.add(language)

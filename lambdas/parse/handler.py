@@ -113,21 +113,6 @@ def _process_notification(
             taskToken=task_token,
             output=output_json,
         )
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, result_status, result_key
-        )
-        LOGGER.info(
-            "Completed Textract callback document_id=%s job_id=%s status=%s",
-            document_id,
-            job_id,
-            result_status,
-        )
-        return {
-            "job_id": job_id,
-            "document_id": document_id,
-            "status": result_status,
-            "s3_result_key": result_key,
-        }
     except Exception as error:
         LOGGER.exception(
             "Failed to process Textract result document_id=%s job_id=%s",
@@ -139,6 +124,29 @@ def _process_notification(
             settings["job_callbacks_table"], job_id, "FAILED", None
         )
         return {"job_id": job_id, "status": "FAILED"}
+
+    try:
+        _mark_completed(
+            settings["job_callbacks_table"], job_id, result_status, result_key
+        )
+    except Exception:
+        LOGGER.exception(
+            "Failed to mark Textract callback completed after sending success document_id=%s job_id=%s",
+            document_id,
+            job_id,
+        )
+    LOGGER.info(
+        "Completed Textract callback document_id=%s job_id=%s status=%s",
+        document_id,
+        job_id,
+        result_status,
+    )
+    return {
+        "job_id": job_id,
+        "document_id": document_id,
+        "status": result_status,
+        "s3_result_key": result_key,
+    }
 
 
 def _notifications(event: dict[str, Any]) -> list[dict[str, Any]]:

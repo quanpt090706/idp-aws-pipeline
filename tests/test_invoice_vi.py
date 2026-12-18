@@ -1,3 +1,5 @@
+import pytest
+
 from lambdas.parse import parse_invoice_vi
 from lambdas.parse.handler import _result_status
 
@@ -57,6 +59,41 @@ def test_invoice_vi_multiline_vendor_and_inline_values():
     assert result["extracted"]["total_amount"] == 1324000
     assert result["extracted"]["invoice_date"] == "2026-11-01"
     assert _result_status(parse_invoice_vi(raw, handwritten=True)) == "NEEDS_REVIEW"
+
+
+@pytest.mark.parametrize("metadata", [
+    "Mã số thuế 0123456789", "Ma so thue 0123456789", "MST 0123456789",
+    "Địa chỉ 12 Lê Lợi", "Dia chi 12 Le Loi", "Điện thoại 0123456789",
+    "Dien thoai 0123456789", "Số tài khoản 0123456789", "So tai khoan 0123456789",
+    "Fax 0123456789", "Email sales@example.com",
+])
+def test_invoice_vi_does_not_use_seller_metadata_as_name(metadata):
+    raw = {"pages": [page(
+        ("Đơn vị bán hàng:",), (metadata,),
+        ("Ngày lập: 31/12/2025",), ("Tổng tiền: 100.000 VND",),
+    )]}
+    result = parse_invoice_vi(raw)
+    assert result["extracted"]["vendor_name"] is None
+    assert [(w["code"], w["field"]) for w in result["warnings"]] == [
+        ("MISSING_REQUIRED_FIELD", "vendor_name"),
+    ]
+    assert _result_status(result) == "NEEDS_REVIEW"
+
+
+@pytest.mark.parametrize("date_and_number", [
+    ("Ngày lập: 31/12/2025", "Số hóa đơn: HD-001"),
+    ("Số hóa đơn: HD-001", "Ngày lập: 31/12/2025"),
+])
+def test_invoice_vi_reads_date_and_number_from_same_row(date_and_number):
+    raw = {"pages": [page(
+        ("Đơn vị bán hàng: Công ty Ánh Mai",), date_and_number,
+        ("Tổng tiền: 100.000 VND",),
+    )]}
+    result = parse_invoice_vi(raw)
+    assert result["extracted"]["invoice_date"] == "2025-12-31"
+    assert result["extracted"]["invoice_number"] == "HD-001"
+    assert result["warnings"] == []
+    assert _result_status(result) == "SUCCEEDED"
 
 
 def test_invoice_vi_rejects_wrong_totals_and_uncertain_currency():
