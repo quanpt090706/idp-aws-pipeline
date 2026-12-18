@@ -14,7 +14,7 @@ export class DocumentApi {
     this.fetch = fetchImpl;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, signal) {
     const token = this.getToken();
     if (!token) throw new ApiError("SESSION_EXPIRED", 401);
     const response = await this.fetch(`${this.baseUrl}${path}`, {
@@ -24,6 +24,7 @@ export class DocumentApi {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
     let data;
     try { data = await response.json(); } catch { data = {}; }
@@ -61,7 +62,7 @@ export class DocumentApi {
     });
   }
 
-  async detail(id) {
-    return this.request("GET", `/documents/${encodeURIComponent(id)}`);
+  async detail(id, signal) {
+    return this.request("GET", `/documents/${encodeURIComponent(id)}`, undefined, signal);
   }
 }
