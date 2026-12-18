@@ -36,7 +36,8 @@ resource "aws_iam_role_policy" "step_functions" {
         ]
         Resource = compact([
           var.start_job_lambda_arn,
-          local.notification_lambda_arn
+          local.notification_lambda_arn,
+          var.vi_ocr_lambda_arn
         ])
       },
       {
@@ -67,8 +68,9 @@ resource "aws_iam_role_policy" "notification" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect   = "Allow"
-        Action   = ["dynamodb:GetItem"]
+        Effect = "Allow"
+        # UpdateItem: giữ chỗ (claim) trước khi gửi SES để retry không gửi trùng email.
+        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
         Resource = [local.table_arn]
       },
       {

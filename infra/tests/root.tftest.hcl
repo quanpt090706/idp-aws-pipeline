@@ -26,6 +26,7 @@ variables {
   enable_xray          = false
   log_retention_days   = 7
   vi_ocr_image_digest  = null
+  vi_ocr_memory_mb     = 3008
   confidence_threshold = 80
 }
 
@@ -39,6 +40,14 @@ run "personal_account_defaults" {
   assert {
     condition     = aws_lambda_function.validate.environment[0].variables["QUEUE_DELAY_SECONDS"] == "2"
     error_message = "Validate thiếu QUEUE_DELAY_SECONDS=2."
+  }
+  assert {
+    condition     = aws_lambda_function.validate.memory_size == 256
+    error_message = "Validate cần 256 MB để đọc PDF tới 10 MiB khi kiểm tra mật khẩu/hỏng."
+  }
+  assert {
+    condition     = length(aws_lambda_function.vi_ocr) == 0
+    error_message = "Chưa có digest thì không tạo Lambda OCR."
   }
   assert {
     condition     = alltrue([for fn in [aws_lambda_function.validate, aws_lambda_function.workflow_starter, aws_lambda_function.start_job, aws_lambda_function.parse, aws_lambda_function.notification, aws_lambda_function.document_api] : length(fn.layers) == 1])
@@ -154,4 +163,29 @@ run "xray_skips_supplied_workflow_role" {
     condition     = length(aws_iam_role_policy.workflow_xray) == 0 && aws_sfn_state_machine.pipeline.role_arn == "arn:aws:iam::123456789012:role/CustomWorkflow"
     error_message = "Không gắn policy X-Ray vào role workflow do Terraform tạo khi đã dùng role riêng."
   }
+}
+
+# Có image OCR: bộ nhớ đổi được để benchmark lần chạy lạnh.
+run "vi_ocr_enabled" {
+  command = plan
+
+  variables {
+    vi_ocr_image_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    vi_ocr_memory_mb    = 4096
+  }
+
+  assert {
+    condition     = aws_lambda_function.vi_ocr[0].memory_size == 4096 && aws_lambda_function.vi_ocr[0].timeout == 300
+    error_message = "vi_ocr_memory_mb phải được áp dụng cho Lambda OCR."
+  }
+}
+
+run "reject_too_small_ocr_memory" {
+  command = plan
+
+  variables {
+    vi_ocr_memory_mb = 1024
+  }
+
+  expect_failures = [var.vi_ocr_memory_mb]
 }

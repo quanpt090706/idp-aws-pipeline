@@ -75,3 +75,9 @@ variable "tags" {
   default     = {}
   description = "Resource tags."
 }
+
+variable "vi_ocr_lambda_arn" {
+  type        = string
+  default     = ""
+  description = "Lambda ARN của OCR tiếng Việt (TV3). Để trống thì hóa đơn đi thẳng Textract."
+}
