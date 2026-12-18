@@ -62,6 +62,19 @@
                 <option value="INVOICE">Hóa đơn</option>
                 <option value="TRANSCRIPT">Bảng điểm</option>
               </select>
+              <label for="document-language">Ngôn ngữ tài liệu</label>
+              <select id="document-language" name="language">
+                <option value="AUTO">Tự nhận diện</option>
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">Tiếng Anh</option>
+              </select>
+              <label for="date-order">Thứ tự ngày trên tài liệu</label>
+              <select id="date-order" name="date_order">
+                <option value="AUTO">Tự nhận diện</option>
+                <option value="DMY">Ngày / tháng / năm (31/12/2025)</option>
+                <option value="MDY">Tháng / ngày / năm (12/31/2025)</option>
+                <option value="YMD">Năm / tháng / ngày (2025/12/31)</option>
+              </select>
               <label for="document-file">Tệp PDF, JPG hoặc PNG</label>
               <div class="file-wrap">
                 <input id="document-file" name="document-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required>

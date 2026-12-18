@@ -32,6 +32,7 @@ def test_parse_receives_callback_table_results_bucket_and_threshold():
         'resource "aws_lambda_function" "notification"',
     )
     for setting in (
+        "DOCUMENTS_TABLE",
         "JOB_CALLBACKS_TABLE",
         "S3_RESULTS_BUCKET",
         "CONFIDENCE_THRESHOLD",
@@ -54,7 +55,7 @@ def test_callback_ttl_attribute_matches_start_job_contract():
 
 def test_state_machine_uses_notification_lambda_and_workflow_role():
     source = _read("step_functions.tf")
-    assert "role_arn = local.workflow_role_arn" in source
+    assert "role_arn = local.workflow_role_arn" in " ".join(source.split())
     assert "NOTIFICATION_LAMBDA_ARN = aws_lambda_function.notification.arn" in source
 
 

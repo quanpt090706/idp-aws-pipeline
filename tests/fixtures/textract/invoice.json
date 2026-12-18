@@ -17,7 +17,7 @@
         {
           "Type": {"Text": "INVOICE_RECEIPT_DATE"},
           "LabelDetection": {"Text": "Ngay hoa don"},
-          "ValueDetection": {"Text": "06/11/2026", "Confidence": 96.0}
+          "ValueDetection": {"Text": "Ngày 06 tháng 11 năm 2026", "Confidence": 96.0}
         },
         {
           "Type": {"Text": "SUBTOTAL"},

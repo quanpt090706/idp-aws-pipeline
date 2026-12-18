@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from lambdas.parse import parse_invoice
-from lambdas.parse.parsers.common import parse_number
+from lambdas.parse.parsers.common import parse_date, parse_number
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -56,6 +56,38 @@ class InvoiceParserTest(unittest.TestCase):
         for raw_value, expected in cases.items():
             with self.subTest(raw_value=raw_value):
                 self.assertEqual(parse_number(raw_value), expected)
+
+    def test_date_normalization(self) -> None:
+        cases = {
+            "2025-12-31": "2025-12-31",
+            "2025/12/31": "2025-12-31",
+            "12/31/2025": "2025-12-31",
+            "31.12.2025": "2025-12-31",
+            "31/12/25": "2025-12-31",
+            "December 31, 2025": "2025-12-31",
+            "31 Dec. 2025": "2025-12-31",
+            "Ngày 05 tháng 04 năm 2025": "2025-04-05",
+            "02/29/2024": "2024-02-29",
+            "02/29/2025": None,
+            "31/04/2025": None,
+            "03/04/2025": None,
+            "03/03/2025": "2025-03-03",
+        }
+        for raw_value, expected in cases.items():
+            with self.subTest(raw_value=raw_value):
+                self.assertEqual(parse_date(raw_value), expected)
+
+    def test_invoice_date_uses_explicit_date_order(self) -> None:
+        fields = self.raw["ExpenseDocuments"][0]["SummaryFields"]
+        date_field = next(
+            field for field in fields if field["Type"]["Text"] == "INVOICE_RECEIPT_DATE"
+        )
+        date_field["ValueDetection"]["Text"] = "03/04/2025"
+        for order, expected in (("MDY", "2025-03-04"), ("DMY", "2025-04-03")):
+            with self.subTest(order=order):
+                result = parse_invoice(self.raw, date_order=order)
+                self.assertEqual(result["extracted"]["invoice_date"], expected)
+                self.assertEqual(result["warnings"], [])
 
 
 if __name__ == "__main__":

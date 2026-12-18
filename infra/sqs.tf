@@ -14,6 +14,14 @@ resource "aws_sqs_queue" "ingestion_dlq" {
   sqs_managed_sse_enabled   = true
 }
 
+# Hàng đợi lưu sự kiện Validate lỗi hệ thống sau khi Lambda retry hết lượt.
+# Khác với ingestion_dlq: queue này giữ nguyên S3 event gốc để phát lại Validate.
+resource "aws_sqs_queue" "validate_failures" {
+  name                      = "${local.name_prefix}-validate-failures"
+  message_retention_seconds = 1209600 # 14 ngày
+  sqs_managed_sse_enabled   = true
+}
+
 # 2. Hàng đợi xử lý chính (Processing Queue)
 resource "aws_sqs_queue" "processing" {
   name                       = "${local.name_prefix}-processing-queue"

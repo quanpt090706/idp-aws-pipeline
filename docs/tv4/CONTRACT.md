@@ -73,6 +73,18 @@ Khi Textract hoàn tất (nhận tín hiệu qua SNS Topic $\rightarrow$ Lambda 
 }
 ```
 *Ghi chú*:
-- Nếu tài liệu bị mờ, thiếu trường quan trọng: TV3 trả `status: "NEEDS_REVIEW"` kèm danh sách mã cảnh báo trong mảng `warnings`.
+- Nếu tài liệu bị mờ, thiếu trường quan trọng: TV3 trả `status: "NEEDS_REVIEW"` kèm mảng `warnings`. Mỗi cảnh báo có `code`, `field`, `message` và có thể có `raw_value` hoặc `candidates`.
+- Thông báo `severity=INFO` cho biết parser đã xử lý được vấn đề. Trạng thái `SUCCEEDED` vẫn có thể chứa thông báo này. Step Functions lưu `warnings` cho cả hai trạng thái và dùng mảng rỗng cho callback thành công cũ thiếu trường này.
+- API lưu bản người dùng xác nhận riêng trong `confirmed`. Trạng thái và dữ liệu OCR ban đầu được giữ nguyên.
 - Trường `extracted`: TV4 hỗ trợ cả kiểu `dict` lẫn chuỗi `JSON string` (tự động `json.loads`).
 - Nếu Textract lỗi: TV3 có thể gọi `sfn.send_task_failure(taskToken=..., error=..., cause=...)` hoặc gọi `sfn.send_task_success` kèm `status: "FAILED"`. Cả hai nhánh đều được State Machine bắt và xử lý an toàn.
+
+## Nhánh hóa đơn tiếng Việt
+
+Khi bật [Lambda container](../../lambdas/vi_ocr/README.md), Step Functions
+gọi `InspectInvoice` với `document` và `execution_id`. Kết quả
+`{"route":"TEXTRACT"}` chuyển cho StartJob. Các nhánh `PDF_TEXT`,
+`VIETOCR` và `PDF_TEXT+VIETOCR` trả kết quả chuẩn hóa trực tiếp vào
+`$.ocr_result` rồi đi tới `EvaluateExtractionResult`. Chỉ nhánh Textract
+dùng bảng JobCallbacks. PDF chỉ có lớp chữ dùng 0 làm giá trị nội bộ cho
+trường số confidence, kèm cảnh báo `PDF_TEXT_UNSCORED`.

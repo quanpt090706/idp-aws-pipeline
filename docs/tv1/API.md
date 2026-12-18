@@ -18,7 +18,7 @@ no public document route.
 `POST /documents`
 
 ```json
-{"file_name":"hoa-don.pdf","document_type":"INVOICE","content_type":"application/pdf"}
+{"file_name":"hoa-don.pdf","document_type":"INVOICE","content_type":"application/pdf","language":"vi","date_order":"DMY"}
 ```
 
 `document_type` is `INVOICE` or `TRANSCRIPT`. Extensions PDF, JPG, JPEG and PNG
@@ -29,13 +29,19 @@ conditional DynamoDB record with `status=UPLOAD_PENDING`, `PK=USER#<sub>`,
 `SK=DOC#<document_id>`, and key
 `uploads/<sub>/<document_id>/<file_name>`. The record is written before the URL
 is returned. TV2 validates actual content and the 10 MiB maximum after upload.
-The browser should check file size (1 to 10 MiB) before this request.
+The browser should check file size (1 byte to 10 MiB) before this request.
+
+The two hints are independent. Each defaults to `AUTO` when omitted.
+`language` accepts `AUTO`, `vi` or `en`. `date_order` accepts `AUTO`, `DMY`,
+`MDY` or `YMD`. Invalid values (including null and empty strings) return HTTP
+400 with `INVALID_LANGUAGE` or `INVALID_DATE_ORDER`. A hint alone cannot
+resolve an ambiguous numeric date.
 
 Response `201`:
 
 ```json
 {
-  "document": {"document_id":"...","document_type":"INVOICE","file_name":"hoa-don.pdf","status":"UPLOAD_PENDING","created_at":"...","updated_at":"..."},
+  "document": {"document_id":"...","document_type":"INVOICE","file_name":"hoa-don.pdf","requested_language":"vi","requested_date_order":"DMY","status":"UPLOAD_PENDING","created_at":"...","updated_at":"..."},
   "upload_url":"https://...",
   "upload_method":"PUT",
   "upload_headers":{"Content-Type":"application/pdf","If-None-Match":"*"},
@@ -65,6 +71,56 @@ array and object. The API does not expose S3 keys, raw Textract data, or
 `reject_detail`. Terminal statuses are `SUCCEEDED`, `NEEDS_REVIEW`, `FAILED`,
 `REJECTED`. The UI maps TV2's `reject_reason` to a friendly message.
 
+Both views include `requested_language` and `requested_date_order` (default
+`AUTO` on older records). Parse adds `detected_language`, `detected_document_type`,
+`effective_language` and `ocr_engine`. Detection can return `UNKNOWN` or `MIXED`.
+The language used for cross-checking is then `UNKNOWN`. The engine is `TEXTRACT` by default. With the invoice
+container enabled it can also be `PDF_TEXT`, `VIETOCR` or `PDF_TEXT+VIETOCR`.
+A native text-only PDF has no OCR score and requires manual confirmation. When an invoice date needs confirmation, `invoice_date` is
+null and the warning includes `raw_value` and any valid ISO `candidates`.
+
+## Review and confirmation
+
+Both endpoints use the authenticated owner's partition and accept only documents in
+`SUCCEEDED` or `NEEDS_REVIEW`. A missing or foreign document returns 404. Other
+processing states return 409 (`NOT_REVIEWABLE`).
+
+- `GET /documents/{document_id}/original` returns `url` and `expires_in`. Open the
+  presigned S3 URL in a new tab within 300 seconds. Never persist the URL.
+- `POST /documents/{document_id}/confirm` submits a complete replacement for the
+  current human-confirmed fields. Pass `review_version` from the latest detail
+  response, defaulting to 0 for the first confirmation.
+
+```json
+{
+  "review_version": 0,
+  "confirmed": {
+    "vendor_name": "An Phú",
+    "invoice_date": "2025-04-03",
+    "currency": "VND",
+    "total_amount": 250000,
+    "items": [{"description":"Giấy","quantity":2,"unit_price":125000,"amount":250000}]
+  }
+}
+```
+
+Invoice confirmation requires a vendor, ISO date, three-letter uppercase currency
+and total. Each supplied item needs a description and amount. Optional fields
+include invoice number, subtotal, tax, quantity and unit price. Amounts are
+nonnegative JSON numbers. The API checks line amounts, item sums and subtotal
+plus tax when possible. The simple model has no separate discounts or shipping.
+Transcripts require student ID, name and at least one subject with code, name
+and numeric score. Omit OCR confidences and server metadata from the request.
+
+A successful response returns the detail document with `confirmed`, `confirmed_by`
+(Cognito sub), `confirmed_at` and incremented `review_version`. The API keeps the
+latest confirmed copy alongside the unchanged OCR `extracted`, `warnings`,
+`confidence` and automatic `status`. Lists include the confirmation time and
+version. An outdated version returns 409 (`STALE_REVIEW`). Invalid fields return
+400 (`INVALID_CONFIRMATION`) with an `issues` array containing field paths.
+The stored confirmation is limited to 150,000 UTF-8 bytes to leave room for OCR
+on the same DynamoDB item.
+
 ## Integration and deployment
 
 1. Review the TV2 key/record contract in `docs/tv2/CONTRACT.md` and agree with
@@ -82,7 +138,7 @@ array and object. The API does not expose S3 keys, raw Textract data, or
 5. Verify login, upload, TV2 validation, TV4 status updates and ownership with
    real AWS resources. Local Moto tests do not establish deployed behavior.
 
-The standalone Lambda role has only DynamoDB Put/Get/Query, S3 PutObject on
+The standalone Lambda role has DynamoDB Put/Get/Query/Update, S3 PutObject/GetObject on
 `uploads/*`, and basic logging when `use_lab_role=false`. In an AWS Academy lab,
 `use_lab_role=true` uses the supplied LabRole ARN; its permissions must be
 checked in that account. S3 Upload CORS allows PUT from the CloudFront origin

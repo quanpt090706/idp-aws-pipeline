@@ -78,3 +78,9 @@ variable "notification_email" {
     error_message = "notification_email phải là địa chỉ email đã verify trong SES."
   }
 }
+
+variable "aws_profile" {
+  description = "AWS CLI profile dùng để deploy (tài khoản cá nhân: idp-dev)"
+  type        = string
+  default     = "default"
+}

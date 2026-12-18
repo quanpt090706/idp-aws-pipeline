@@ -1,8 +1,9 @@
 export class ApiError extends Error {
-  constructor(code, status) {
+  constructor(code, status, issues = []) {
     super(code);
     this.code = code;
     this.status = status;
+    this.issues = issues;
   }
 }
 
@@ -26,13 +27,14 @@ export class DocumentApi {
     });
     let data;
     try { data = await response.json(); } catch { data = {}; }
-    if (!response.ok) throw new ApiError(data.error || "API_ERROR", response.status);
+    if (!response.ok) throw new ApiError(data.error || "API_ERROR", response.status, data.issues);
     return data;
   }
 
-  async create(file, documentType, contentType) {
+  async create(file, documentType, contentType, { language, date_order } = {}) {
     return this.request("POST", "/documents", {
       file_name: file.name, document_type: documentType, content_type: contentType,
+      language, date_order,
     });
   }
 
@@ -47,6 +49,16 @@ export class DocumentApi {
     const query = new URLSearchParams({ limit: "20" });
     if (cursor) query.set("cursor", cursor);
     return this.request("GET", `/documents?${query}`);
+  }
+
+  original(id) {
+    return this.request("GET", `/documents/${encodeURIComponent(id)}/original`);
+  }
+
+  confirm(id, version, confirmed) {
+    return this.request("POST", `/documents/${encodeURIComponent(id)}/confirm`, {
+      review_version: version, confirmed,
+    });
   }
 
   async detail(id) {

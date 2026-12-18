@@ -103,7 +103,12 @@ def test_asl_json_syntax_and_structure():
     router = states["RouteByDocumentType"]
     assert router["Type"] == "Choice"
     choices = {c["StringEquals"]: c["Next"] for c in router["Choices"]}
-    assert choices.get("INVOICE") == "WaitForTextractInvoiceAnalysis"
+    assert choices.get("INVOICE") == "InspectInvoice"
+    assert states["InspectInvoice"]["Parameters"]["execution_id.$"] == "$$.Execution.Id"
+    assert states["InspectInvoice"]["Next"] == "RouteInvoice"
+    assert states["InspectInvoice"]["Catch"][0]["Next"] == "HandleFailure"
+    assert states["RouteInvoice"]["Choices"][0]["Next"] == "WaitForTextractInvoiceAnalysis"
+    assert states["RouteInvoice"]["Default"] == "EvaluateExtractionResult"
     assert choices.get("TRANSCRIPT") == "WaitForTextractTranscriptAnalysis"
     assert router["Default"] == "HandleInvalidDocumentType"
 
@@ -789,3 +794,20 @@ def test_notification_lambda_catches_all_exceptions_gracefully(monkeypatch):
     resp = notification_handler({"document_id": "doc-crash"})
     assert resp["status"] == "ERROR"
     assert "Bất ngờ gặp sự cố" in resp["error"]
+
+
+def test_email_excludes_resolved_notices_and_raw_warning_data():
+    rendered = render_email_content({
+        "document_id": "doc-review", "file_name": "invoice.pdf", "document_type": "INVOICE",
+        "ocr_result": {
+            "status": "NEEDS_REVIEW", "confidence": 93.5, "extracted": {},
+            "warnings": [
+                {"severity": "INFO", "message": "Already resolved"},
+                {"message": "Check total", "raw_value": "private text"},
+            ],
+        },
+    })
+    for channel in ("html", "text"):
+        assert "Check total" in rendered[channel]
+        assert "Already resolved" not in rendered[channel]
+        assert "private text" not in rendered[channel]

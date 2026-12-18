@@ -126,3 +126,72 @@ test("mock upload transitions to fixture result", async () => {
   assert.equal(result.document.extracted.student_name, "Demo");
   assert.equal((await mock.list()).documents.length, 1);
 });
+
+test("live and mock uploads retain independent language and date hints", async () => {
+  const options = { language: "en", date_order: "DMY" };
+  const args = [{ name: "one.pdf" }, "INVOICE", "application/pdf", options];
+  const api = new DocumentApi(config.apiUrl, () => "token", async (_, request) => {
+    assert.deepEqual(JSON.parse(request.body), {
+      file_name: "one.pdf", document_type: "INVOICE", content_type: "application/pdf", ...options,
+    });
+    return { ok: true, json: async () => ({}) };
+  });
+  await api.create(...args);
+  const { document } = await new MockApi(storage()).create(...args);
+  assert.equal(document.requested_language, "en");
+  assert.equal(document.requested_date_order, "DMY");
+});
+
+test("ambiguous dates display original OCR and both valid dates", () => {
+  const text = warningText({
+    field: "invoice_date", code: "AMBIGUOUS_DATE", raw_value: "03/04/2025",
+    candidates: ["2025-03-04", "2025-04-03"],
+  });
+  for (const date of ["03/04/2025", "2025-03-04", "2025-04-03"]) assert.ok(text.includes(date));
+});
+
+test("review requests send only the version and corrected fields to the owned document", async () => {
+  const calls = [];
+  const api = new DocumentApi(config.apiUrl, () => "token", async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => ({}) };
+  });
+  await api.original("doc-1");
+  await api.confirm("doc-1", 2, { vendor_name: "An Phú" });
+  assert.equal(calls[0].url, config.apiUrl + "/documents/doc-1/original");
+  assert.equal(calls[0].options.method, "GET");
+  assert.equal(calls[1].url, config.apiUrl + "/documents/doc-1/confirm");
+  assert.equal(calls[1].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    review_version: 2, confirmed: { vendor_name: "An Phú" },
+  });
+});
+
+test("confirmation preserves the original status, extraction and warnings", async () => {
+  const mock = new MockApi(storage());
+  const doc = {
+    document_id: "a", status: "NEEDS_REVIEW", extracted: { invoice_date: null },
+    warnings: [{ code: "AMBIGUOUS_DATE" }],
+  };
+  mock.save([doc]);
+  const confirmed = { invoice_date: "2025-03-04" };
+  await mock.confirm("a", 0, confirmed);
+  await assert.rejects(mock.confirm("a", 0, confirmed), e => e.code === "STALE_REVIEW");
+  const { document } = await mock.detail("a");
+  assert.deepEqual(document.extracted, doc.extracted);
+  assert.deepEqual(document.warnings, doc.warnings);
+  assert.equal(document.status, "NEEDS_REVIEW");
+  assert.equal(document.review_version, 1);
+  assert.deepEqual(document.confirmed, confirmed);
+  assert.equal(documentMessage(document), "");
+});
+
+test("review shows exact row and field on arithmetic error", async () => {
+  const { issueText } = await import("../src/review.js");
+  const warning = { field: "items[1].amount", message: "Sai thành tiền" };
+  assert.match(issueText(warning), /dòng 2 · Thành tiền — Sai thành tiền/);
+  const api = new DocumentApi(config.apiUrl, () => "token", async () => ({
+    ok: false, status: 400, json: async () => ({ error: "INVALID_CONFIRMATION", issues: [warning] }),
+  }));
+  await assert.rejects(api.confirm("a", 1, {}), e => e.issues[0] === warning);
+});

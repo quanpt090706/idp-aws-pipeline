@@ -84,6 +84,14 @@ def test_create_record_before_upload_and_sign_unique_put(aws):
     assert second != doc["document_id"]
 
 
+def test_presigned_url_uses_regional_endpoint(aws, monkeypatch):
+    """Endpoint toàn cầu trả 307 và làm browser chặn CORS khi upload."""
+    monkeypatch.setenv("AWS_REGION", "ap-southeast-1")
+    url = create()[1]["upload_url"]
+    assert "test-upload.s3.ap-southeast-1.amazonaws.com/" in url
+    assert "test-upload.s3.amazonaws.com/" not in url
+
+
 @pytest.mark.parametrize("filename,doc_type,content_type,code", [
     ("../a.pdf", "INVOICE", "application/pdf", "INVALID_FILE_NAME"),
     ("a\\b.pdf", "INVOICE", "application/pdf", "INVALID_FILE_NAME"),
@@ -175,3 +183,126 @@ def test_bad_json_limit_and_cursor(aws):
     assert call(event("GET", "/documents", query={"cursor": "!!!"})) == (
         400, {"error": "INVALID_CURSOR"}
     )
+
+
+@pytest.mark.parametrize("options,language,order", [
+    ({}, "AUTO", "AUTO"),
+    ({"language": "vi"}, "vi", "AUTO"),
+    ({"date_order": "YMD"}, "AUTO", "YMD"),
+    ({"language": "en", "date_order": "DMY"}, "en", "DMY"),
+    ({"language": "vi", "date_order": "MDY"}, "vi", "MDY"),
+])
+def test_upload_hints_are_independent(aws, options, language, order):
+    status, body = call(event("POST", "/documents", body={
+        "file_name": "a.pdf", "document_type": "INVOICE", "content_type": "application/pdf",
+        **options,
+    }))
+    assert status == 201
+    doc = body["document"]
+    key = {"PK": "USER#user-1", "SK": f"DOC#{doc['document_id']}"}
+    for row in (doc, aws.get_item(Key=key)["Item"]):
+        assert (row["requested_language"], row["requested_date_order"]) == (language, order)
+
+
+@pytest.mark.parametrize("options,error", [
+    ({"language": "fr"}, "INVALID_LANGUAGE"),
+    ({"language": None}, "INVALID_LANGUAGE"),
+    ({"language": ["vi"]}, "INVALID_LANGUAGE"),
+    ({"date_order": ""}, "INVALID_DATE_ORDER"),
+    ({"date_order": "MDY "}, "INVALID_DATE_ORDER"),
+    ({"date_order": {}}, "INVALID_DATE_ORDER"),
+    ({"user_id": "another-user", "language": "vi"}, "INVALID_INPUT"),
+    ({"effective_language": "vi"}, "INVALID_INPUT"),
+])
+def test_reject_untrusted_upload_options(aws, options, error):
+    response = call(event("POST", "/documents", body={
+        "file_name": "a.pdf", "document_type": "INVOICE", "content_type": "application/pdf",
+        **options,
+    }))
+    assert response == (400, {"error": error})
+    assert aws.scan()["Count"] == 0
+
+
+def processed(table, status="NEEDS_REVIEW", kind="INVOICE"):
+    doc_id = create(doc_type=kind)[1]["document"]["document_id"]
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/expected" / f"{kind.lower()}.json"
+    data = json.loads(fixture.read_text())["extracted"]
+    table.update_item(
+        Key={"PK": "USER#user-1", "SK": f"DOC#{doc_id}"},
+        UpdateExpression="SET #s=:s, extracted=:e, warnings=:w",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={
+            ":s": status, ":e": json.dumps(data), ":w": json.dumps([{"code": "LOW_CONFIDENCE"}]),
+        },
+    )
+    for row in data.get("items", data.get("subjects", [])):
+        row.pop("confidence")
+    return doc_id, data
+
+
+def confirm(doc_id, data, version=0, user="user-1"):
+    return call(event("POST", f"/documents/{doc_id}/confirm", user=user, doc_id=doc_id,
+                      body={"confirmed": data, "review_version": version}))
+
+
+@pytest.mark.parametrize("status", ["SUCCEEDED", "NEEDS_REVIEW"])
+def test_confirm_invoice_preserves_ocr_and_prevents_stale_edits(aws, status):
+    doc_id, data = processed(aws, status)
+    data["vendor_name"] = "Nhà cung cấp"
+    data["invoice_date"] = "2024-02-29"
+    code, result = confirm(doc_id, data)
+    assert code == 200
+    doc = result["document"]
+    assert doc["status"] == status and doc["confirmed"] == data
+    assert doc["extracted"]["vendor_name"] == "Cua hang Demo"
+    assert doc["warnings"] == [{"code": "LOW_CONFIDENCE"}]
+    assert doc["review_version"] == 1 and doc["confirmed_by"] == "user-1" and doc["confirmed_at"]
+    data["vendor_name"] = "Updated"
+    assert confirm(doc_id, data) == (409, {"error": "STALE_REVIEW"})
+    assert confirm(doc_id, data, 1)[1]["document"]["review_version"] == 2
+    detail = call(event("GET", f"/documents/{doc_id}", doc_id=doc_id))[1]["document"]
+    assert detail["confirmed"] == data and detail["extracted"] == doc["extracted"]
+    listing = call(event("GET", "/documents"))[1]["documents"][0]
+    assert listing["confirmed_at"] and "confirmed" not in listing and "confirmed_by" not in listing
+
+
+def test_owner_only_original_and_confirmation(aws):
+    doc_id, data = processed(aws)
+    path = f"/documents/{doc_id}/original"
+    assert call(event("GET", path, user="other", doc_id=doc_id))[0] == 404
+    assert confirm(doc_id, data, user="other")[0] == 404
+    code, response = call(event("GET", path, doc_id=doc_id))
+    assert code == 200 and response["expires_in"] == 300
+    assert f"/uploads/user-1/{doc_id}/" in response["url"]
+    assert "X-Amz-Signature" in response["url"]
+    aws.update_item(Key={"PK": "USER#user-1", "SK": f"DOC#{doc_id}"},
+                    UpdateExpression="SET s3_key=:k", ExpressionAttributeValues={":k": "uploads/other/file"})
+    assert call(event("GET", path, doc_id=doc_id))[0] == 404
+
+
+@pytest.mark.parametrize("status", ["UPLOAD_PENDING", "PROCESSING", "FAILED", "REJECTED"])
+def test_cannot_view_or_confirm_unprocessed_documents(aws, status):
+    doc_id, data = processed(aws, status)
+    assert confirm(doc_id, data)[0] == 409
+    assert call(event("GET", f"/documents/{doc_id}/original", doc_id=doc_id))[0] == 409
+
+
+def test_invalid_confirmations_are_not_saved(aws):
+    doc_id, data = processed(aws)
+    for patch in [
+        {"invoice_date": "2025-02-29"}, {"invoice_date": "03/04/2025"}, {"vendor_name": "   "},
+        {"currency": "invalid"}, {"total_amount": True}, {"total_amount": -1}, {"total_amount": 1.2},
+        {"subtotal": "420000"}, {"tax_amount": float("nan")}, {"items": [{}]}, {"items": [None]},
+        {"confirmed_by": "fake"}, {"status": "SUCCEEDED"}, {"items": [dict(data["items"][0], quantity=1)]},
+    ]:
+        code, result = confirm(doc_id, {**data, **patch})
+        assert code == 400 and result["issues"], patch
+    assert confirm(doc_id, data, version=False)[0] == 400
+    assert "confirmed" not in call(event("GET", f"/documents/{doc_id}", doc_id=doc_id))[1]["document"]
+
+
+def test_transcript_review(aws):
+    doc_id, data = processed(aws, kind="TRANSCRIPT")
+    assert confirm(doc_id, {**data, "subjects": []})[0] == 400
+    data["subjects"][0]["score"] = 8.75
+    assert confirm(doc_id, data)[1]["document"]["confirmed"] == data

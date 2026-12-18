@@ -1,0 +1,10 @@
+**
+!lambdas/parse/*.py
+!lambdas/parse/parsers/*.py
+!lambdas/vi_ocr/*.py
+!lambdas/vi_ocr/requirements.txt
+!lambdas/vi_ocr/models.sha256
+!.tools/paddleocr-models/PP-OCRv5_mobile_det_infer/*
+!.tools/vi/base.yml
+!.tools/vi/vgg-transformer.yml
+!.tools/vi/vgg_transformer.pth

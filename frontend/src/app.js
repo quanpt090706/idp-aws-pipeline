@@ -1,6 +1,7 @@
 import { ApiError, DocumentApi } from "./api.js";
 import { clearSession, completeLogin, idToken, isMockLoggedIn, loginUrl, logoutUrl, mockLogin } from "./auth.js";
-import { displayValue, documentMessage, formatNumber, STATUS_LABELS, TERMINAL, validateFile, warningText } from "./format.js";
+import { displayValue, documentMessage, formatNumber, STATUS_LABELS, TERMINAL, validateFile } from "./format.js";
+import { issueText, reviewEditor } from "./review.js";
 import { MockApi } from "./mock.js";
 
 const byId = id => document.getElementById(id);
@@ -27,6 +28,11 @@ function friendlyError(error) {
     INVALID_FILE_NAME: "Tên tệp không hợp lệ.",
     UNSUPPORTED_FILE_TYPE: "Tệp không đúng định dạng PDF, JPG hoặc PNG.",
     INVALID_DOCUMENT_TYPE: "Loại tài liệu không hợp lệ.",
+    INVALID_LANGUAGE: "Hãy chọn tiếng Việt, tiếng Anh hoặc tự nhận diện.",
+    INVALID_DATE_ORDER: "Thứ tự ngày tháng không hợp lệ.",
+    STALE_REVIEW: "Tài liệu đã được sửa ở nơi khác. Hãy làm mới trước khi xác nhận lại.",
+    NOT_REVIEWABLE: "Chỉ xác nhận được tài liệu đã xử lý thành công hoặc cần kiểm tra.",
+    REVIEW_TOO_LARGE: "Bản xác nhận quá lớn để lưu.",
     INVALID_INPUT: "Thông tin tài liệu không hợp lệ.",
     UPLOAD_FAILED: error.status === 412 ? "Tệp đã tồn tại. Hãy tải lên lại để tạo tài liệu mới." : "Tải tệp lên thất bại. Hãy thử lại.",
   };
@@ -43,6 +49,13 @@ function handleError(error) {
 }
 
 function showWorkspace(loggedIn) {
+  if (!loggedIn) {
+    selectedId = null;
+    byId("result-content").replaceChildren();
+    byId("result-status").hidden = true;
+    byId("result-empty").hidden = false;
+    byId("documents-list").replaceChildren();
+  }
   byId("login-panel").hidden = loggedIn;
   byId("workspace").hidden = !loggedIn;
   byId("logout-button").hidden = !loggedIn;
@@ -77,6 +90,7 @@ function renderList(documents, append = false) {
     const description = node("span", "document-text");
     description.append(node("span", "document-name", doc.file_name || "Tài liệu"));
     description.append(node("span", "document-meta", `${doc.document_type === "INVOICE" ? "Hóa đơn" : "Bảng điểm"} · ${formatDate(doc.created_at)}`));
+    if (doc.confirmed_at) description.append(node("span", "document-meta confirmed", "Đã xác nhận"));
     button.append(description, statusPill(doc.status));
     item.append(button);
     list.append(item);
@@ -149,11 +163,62 @@ function resultFields(doc, container) {
     }
   }
   if (typeof doc.confidence === "number") container.append(node("p", "result-message", `Độ tin cậy tổng thể: ${formatNumber(doc.confidence)}%`));
-  if (Array.isArray(doc.warnings) && doc.warnings.length) {
-    container.append(node("h3", "", "Cần chú ý"));
-    const warnings = node("ul", "warning-list");
-    for (const warning of doc.warnings) warnings.append(node("li", "", warningText(warning)));
-    container.append(warnings);
+  for (const info of [false, true]) {
+    const messages = (doc.warnings || []).filter(w => (w.severity === "INFO") === info);
+    if (!messages.length) continue;
+    container.append(node("h3", "", info ? "Đã xử lý tự động" : "Cần kiểm tra"));
+    const list = node("ul", info ? "info-list" : "warning-list");
+    for (const warning of messages) list.append(node("li", "", issueText(warning)));
+    container.append(list);
+  }
+}
+
+function renderReview(doc, content) {
+  const actions = node("div", "review-actions");
+  const original = node("button", "button button-secondary", "Xem bản gốc ↗");
+  original.addEventListener("click", async () => {
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) return showNotice("Hãy cho phép mở thẻ mới để xem bản gốc.", true);
+    tab.opener = null;
+    try {
+      const { url } = await api.original(doc.document_id);
+      tab.location.replace(url);
+    } catch (error) {
+      tab.close();
+      handleError(error);
+    }
+  });
+  const edit = node("button", "button button-primary", doc.confirmed ? "Sửa bản xác nhận" : "Kiểm tra và xác nhận");
+  edit.addEventListener("click", () => {
+    let form = content.querySelector(".review-editor");
+    if (!form) {
+      form = reviewEditor(doc, async confirmed => {
+        const { document: updated } = await api.confirm(doc.document_id, doc.review_version || 0, confirmed);
+        if (selectedId === doc.document_id && content.isConnected) {
+          renderDetail(updated);
+          content.scrollIntoView({ block: "start" });
+        }
+        loadDocuments().catch(handleError);
+      }, error => {
+        if (error.status === 401) handleError(error);
+        return friendlyError(error);
+      });
+      content.append(form);
+    }
+    form.scrollIntoView({ block: "start" });
+  });
+  actions.append(original, edit);
+  content.append(actions);
+  if (doc.confirmed) {
+    content.append(node("h3", "confirmed", `Đã xác nhận · ${formatDate(doc.confirmed_at)}`));
+    resultFields({ document_type: doc.document_type, extracted: doc.confirmed }, content);
+    const previous = node("details", "ocr-original");
+    previous.append(node("summary", "", "Xem kết quả OCR ban đầu và cảnh báo"));
+    resultFields(doc, previous);
+    content.append(previous);
+  } else {
+    content.append(node("h3", "", doc.status === "NEEDS_REVIEW" ? "Kết quả tạm thời" : "Kết quả tự động"));
+    resultFields(doc, content);
   }
 }
 
@@ -166,13 +231,23 @@ function renderDetail(doc) {
   pill.hidden = false;
   pill.className = `status-pill ${String(doc.status || "").toLowerCase()}`;
   pill.textContent = STATUS_LABELS[doc.status] || doc.status;
+  if (doc.confirmed) pill.textContent = "OCR · " + pill.textContent;
   const summary = node("div", "result-summary");
   summary.append(node("strong", "", doc.file_name || "Tài liệu"), node("small", "", formatDate(doc.updated_at)));
   content.append(summary);
+  const languages = { vi: "Tiếng Việt", en: "Tiếng Anh", AUTO: "Tự nhận diện", UNKNOWN: "Chưa xác định", MIXED: "Song ngữ" };
+  const orders = { AUTO: "Tự nhận diện", DMY: "Ngày/tháng/năm", MDY: "Tháng/ngày/năm", YMD: "Năm/tháng/ngày" };
+  const settings = node("div", "field-grid");
+  settings.append(
+    field("Ngôn ngữ đã chọn", languages[doc.requested_language || "AUTO"]),
+    field("Thứ tự ngày đã chọn", orders[doc.requested_date_order || "AUTO"]),
+  );
+  if (doc.detected_language) settings.append(field("Ngôn ngữ nhận diện", languages[doc.detected_language]));
+  content.append(settings);
   const message = documentMessage(doc);
   if (message) content.append(node("p", "result-message", message));
   if (!TERMINAL.has(doc.status)) content.append(node("p", "result-message", "Hệ thống đang xử lý. Trạng thái sẽ tự cập nhật."));
-  if (["SUCCEEDED", "NEEDS_REVIEW"].includes(doc.status)) resultFields(doc, content);
+  if (["SUCCEEDED", "NEEDS_REVIEW"].includes(doc.status)) renderReview(doc, content);
 }
 
 function stopPolling() {
@@ -251,7 +326,10 @@ byId("upload-form").addEventListener("submit", async event => {
     showNotice("");
     const file = byId("document-file").files[0];
     const contentType = validateFile(file);
-    const created = await api.create(file, byId("document-type").value, contentType);
+    const created = await api.create(file, byId("document-type").value, contentType, {
+      language: byId("document-language").value,
+      date_order: byId("date-order").value,
+    });
     await api.upload(created, file);
     byId("upload-form").reset();
     showNotice("Đã tải tệp lên. Hệ thống đang xử lý tài liệu.");

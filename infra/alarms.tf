@@ -30,6 +30,24 @@ resource "aws_cloudwatch_metric_alarm" "dlq_messages_visible" {
   }
 }
 
+# Cảnh báo khi Validate lỗi hệ thống và S3 event đã được lưu để phát lại.
+resource "aws_cloudwatch_metric_alarm" "validate_failures_visible" {
+  alarm_name          = "${local.name_prefix}-validate-failures"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  namespace           = "AWS/SQS"
+  period              = 60
+  statistic           = "Maximum"
+  threshold           = 0
+  alarm_description   = "Canh bao: Co S3 event Validate that bai sau retry, can kiem tra va phat lai!"
+  alarm_actions       = [aws_sns_topic.devops_alerts.arn]
+
+  dimensions = {
+    QueueName = aws_sqs_queue.validate_failures.name
+  }
+}
+
 # 2. Cảnh báo lỗi runtime của Lambda Validate
 resource "aws_cloudwatch_metric_alarm" "lambda_validate_errors" {
   alarm_name          = "${local.name_prefix}-lambda-validate-errors"

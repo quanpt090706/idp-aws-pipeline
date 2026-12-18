@@ -137,8 +137,15 @@ resource "aws_cognito_user_pool_client" "frontend" {
 }
 
 data "archive_file" "document_api_zip" {
-  type        = "zip"
-  source_dir  = "${path.module}/../lambdas/document-api"
+  type = "zip"
+  source {
+    filename = "handler.py"
+    content  = file("${path.module}/../lambdas/document-api/handler.py")
+  }
+  source {
+    filename = "review.py"
+    content  = file("${path.module}/../lambdas/parse/parsers/review.py")
+  }
   output_path = "${path.module}/build/document_api.zip"
 }
 
@@ -169,12 +176,12 @@ resource "aws_iam_role_policy" "document_api" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"]
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.documents.arn
       },
       {
         Effect   = "Allow"
-        Action   = ["s3:PutObject"]
+        Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${aws_s3_bucket.upload.arn}/uploads/*"
       }
     ]
@@ -227,7 +234,10 @@ resource "aws_apigatewayv2_integration" "document_api" {
 }
 
 resource "aws_apigatewayv2_route" "document_api" {
-  for_each           = toset(["POST /documents", "GET /documents", "GET /documents/{document_id}"])
+  for_each = toset([
+    "POST /documents", "GET /documents", "GET /documents/{document_id}",
+    "GET /documents/{document_id}/original", "POST /documents/{document_id}/confirm",
+  ])
   api_id             = aws_apigatewayv2_api.document_api.id
   route_key          = each.value
   target             = "integrations/${aws_apigatewayv2_integration.document_api.id}"
