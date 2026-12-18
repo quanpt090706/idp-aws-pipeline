@@ -18,7 +18,7 @@ from lambdas.notification.handler import render_email_content
 from lambdas.vi_ocr import handler as vi
 
 api = importlib.import_module("lambdas.document-api.handler")
-ASL = json.loads((Path(__file__).parents[2] / "infra/step_functions/state_machine.asl.json").read_text(encoding="utf-8"))
+ASL = json.loads((Path(__file__).parents[2] / "infra/step_functions/state_machine.asl.json").read_text())
 
 
 def pdf_bytes(*pages):
@@ -88,7 +88,7 @@ def test_upload_to_review(monkeypatch, options):
     blob = pdf_bytes(INVOICE)
     uploaded = s3.put_object(Bucket="invoice-input", Key=key, Body=blob, ContentType="application/pdf")
     event = make_s3_event("invoice-input", key, len(blob), etag=uploaded["ETag"].strip('"'))
-    deps = validate.Dependencies(Settings("documents", url, upload_bucket="invoice-input", queue_delay_seconds=0),
+    deps = validate.Dependencies(Settings("documents", url, upload_bucket="invoice-input"),
                                  s3, sqs, DocumentRepository(table))
     assert validate.process_object(parse_s3_event(event)[0], deps, "test") == "QUEUED"
     message = json.loads(sqs.receive_message(QueueUrl=url)["Messages"][0]["Body"])

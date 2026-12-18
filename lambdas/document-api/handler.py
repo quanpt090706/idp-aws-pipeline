@@ -49,12 +49,6 @@ def _json_default(value):
     raise TypeError(f"Cannot serialize {type(value).__name__}")
 
 
-def _utc_now():
-    """ISO-8601 UTC luôn có 6 chữ số micro giây. isoformat() bỏ phần này khi bằng 0,
-    làm GSI-user-created (sắp theo chuỗi) xếp sai thứ tự."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
 def _response(status, payload):
     return {
         "statusCode": status,
@@ -115,16 +109,13 @@ def _cursor(value, user_id):
     if not isinstance(value, str) or len(value) > 1024:
         raise RequestError(400, "INVALID_CURSOR")
     try:
-        padded = value + "=" * (-len(value) % 4)
-        data = json.loads(base64.b64decode(padded, altchars=b"-_", validate=True))
-    except (ValueError, RecursionError, binascii.Error):
+        data = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
         raise RequestError(400, "INVALID_CURSOR") from None
-    if (not isinstance(data, dict) or set(data) != {"PK", "SK", "created_at"}
+    if (not isinstance(data, dict) or set(data) != {"PK", "SK"}
             or data["PK"] != f"USER#{user_id}"
             or not isinstance(data["SK"], str)
-            or not data["SK"].startswith("DOC#")
-            or not isinstance(data["created_at"], str)
-            or not 0 < len(data["created_at"]) <= 64):
+            or not data["SK"].startswith("DOC#")):
         raise RequestError(400, "INVALID_CURSOR")
     return data
 
@@ -191,7 +182,7 @@ def _create(event, user_id):
     url = _s3_client().generate_presigned_url(
         "put_object", Params=params, ExpiresIn=900, HttpMethod="PUT"
     )
-    now = _utc_now()
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     item = {
         "PK": f"USER#{user_id}", "SK": f"DOC#{document_id}",
         "user_id": user_id, "document_id": document_id,
@@ -219,8 +210,7 @@ def _list(event, user_id):
     if not 1 <= limit <= 100:
         raise RequestError(400, "INVALID_LIMIT")
     params = {
-        "IndexName": "GSI-user-created",
-        "KeyConditionExpression": Key("PK").eq(f"USER#{user_id}"),
+        "KeyConditionExpression": Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with("DOC#"),
         "Limit": limit,
         "ScanIndexForward": False,
     }
@@ -231,8 +221,9 @@ def _list(event, user_id):
     next_key = result.get("LastEvaluatedKey")
     next_cursor = None
     if next_key:
-        key = {field: next_key[field] for field in ("PK", "SK", "created_at")}
-        encoded = base64.urlsafe_b64encode(json.dumps(key).encode())
+        encoded = base64.urlsafe_b64encode(
+            json.dumps({"PK": next_key["PK"], "SK": next_key["SK"]}).encode()
+        )
         next_cursor = encoded.decode().rstrip("=")
     return _response(200, {
         "documents": [_public(item) for item in result.get("Items", [])],
@@ -282,7 +273,7 @@ def _confirm(event, item, user_id):
     # Reserve space for the original OCR payload (up to 240 KB) and document metadata.
     if len(encoded.encode("utf-8")) > 150_000:
         raise RequestError(413, "REVIEW_TOO_LARGE")
-    now = _utc_now()
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     values = {
         ":result": encoded, ":user": user_id, ":now": now,
         ":status": item["status"], ":next": version + 1,

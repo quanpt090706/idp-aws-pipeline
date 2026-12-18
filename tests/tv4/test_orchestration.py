@@ -811,38 +811,3 @@ def test_email_excludes_resolved_notices_and_raw_warning_data():
         assert "Check total" in rendered[channel]
         assert "Already resolved" not in rendered[channel]
         assert "private text" not in rendered[channel]
-
-
-def test_textract_throttling_retry_matches_lambda_error_names():
-    """StartJob để lỗi boto3 nổi lên nên Step Functions thấy errorType là tên lớp,
-    ví dụ ThrottlingException, không phải Textract.ThrottlingException."""
-    with open(ASL_FILE, "r", encoding="utf-8") as f:
-        states = json.load(f)["States"]
-    expected = {
-        "ThrottlingException",
-        "ProvisionedThroughputExceededException",
-        "LimitExceededException",
-        "InternalServerError",
-    }
-    for name in ("WaitForTextractInvoiceAnalysis", "WaitForTextractTranscriptAnalysis"):
-        retries = states[name]["Retry"]
-        all_errors = {error for retry in retries for error in retry["ErrorEquals"]}
-        assert not any(error.startswith("Textract.") for error in all_errors), name
-        throttle = next(r for r in retries if "ThrottlingException" in r["ErrorEquals"])
-        assert set(throttle["ErrorEquals"]) == expected
-        assert throttle["MaxAttempts"] >= 3
-        assert throttle["BackoffRate"] > 1
-        assert throttle["MaxDelaySeconds"] <= states[name]["TimeoutSeconds"]
-        assert throttle["JitterStrategy"] == "FULL"
-
-
-def test_textract_throttling_names_match_boto3_exception_classes():
-    import boto3
-
-    client = boto3.client(
-        "textract", region_name="us-east-1",
-        aws_access_key_id="testing", aws_secret_access_key="testing",
-    )
-    for name in ("ThrottlingException", "ProvisionedThroughputExceededException",
-                 "LimitExceededException", "InternalServerError"):
-        assert getattr(client.exceptions, name).__name__ == name

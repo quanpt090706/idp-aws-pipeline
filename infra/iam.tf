@@ -170,33 +170,3 @@ resource "aws_iam_role_policy" "workflow" {
     ]
   })
 }
-
-# X-Ray (tùy chọn): chỉ thêm quyền khi Terraform tự quản role. Với LabRole,
-# TV5 phải xác nhận role có xray:PutTraceSegments trước khi bật enable_xray.
-resource "aws_iam_role_policy_attachment" "lambda_xray" {
-  count      = var.enable_xray && !var.use_lab_role ? 1 : 0
-  role       = aws_iam_role.lambda_exec[0].name
-  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
-}
-
-resource "aws_iam_role_policy_attachment" "document_api_xray" {
-  count      = var.enable_xray && !var.use_lab_role ? 1 : 0
-  role       = aws_iam_role.document_api[0].name
-  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
-}
-
-resource "aws_iam_role_policy" "workflow_xray" {
-  # Role do người dùng cung cấp (workflow_role_arn) phải tự có quyền xray:Put*.
-  count = var.enable_xray && !var.use_lab_role && var.workflow_role_arn == "" ? 1 : 0
-  name  = "${local.name_prefix}-workflow-xray"
-  role  = aws_iam_role.workflow[0].id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"]
-      Resource = "*"
-    }]
-  })
-}

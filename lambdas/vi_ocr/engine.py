@@ -53,8 +53,8 @@ def make_reader(name="transformer", threads=2):
     from vietocr.tool.predictor import Predictor
 
     torch.set_num_threads(threads)
-    config = yaml.safe_load((MODELS / "base.yml").read_text(encoding="utf-8"))
-    config.update(yaml.safe_load((MODELS / f"vgg-{name}.yml").read_text(encoding="utf-8")))
+    config = yaml.safe_load((MODELS / "base.yml").read_text())
+    config.update(yaml.safe_load((MODELS / f"vgg-{name}.yml").read_text()))
     config.update(device="cpu", weights=str(MODELS / f"vgg_{name}.pth"))
     config["cnn"]["pretrained"] = False
     reader = Predictor(config)

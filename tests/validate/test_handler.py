@@ -1,6 +1,3 @@
-from dataclasses import replace
-from unittest.mock import Mock
-
 import boto3
 import pytest
 from moto import mock_aws
@@ -38,8 +35,7 @@ def aws_case():
         )
         sqs = boto3.client("sqs", region_name=REGION)
         queue_url = sqs.create_queue(QueueName="processing-test")["QueueUrl"]
-        settings = Settings("DocumentsTest", queue_url, queue_delay_seconds=0)
-        deps = Dependencies(settings, s3, sqs, DocumentRepository(table))
+        deps = Dependencies(Settings("DocumentsTest", queue_url), s3, sqs, DocumentRepository(table))
         yield deps, table
 
 
@@ -73,17 +69,6 @@ def test_valid_pdf_queued_once(aws_case):
     assert document(table)["object_etag"] == obj.etag
     messages = deps.sqs.receive_message(QueueUrl=deps.settings.queue_url).get("Messages", [])
     assert len(messages) == 1
-
-
-def test_sqs_message_uses_configured_delay(aws_case, monkeypatch):
-    deps, _ = aws_case
-    deps.settings = replace(deps.settings, queue_delay_seconds=7)
-    send_message = Mock(wraps=deps.sqs.send_message)
-    monkeypatch.setattr(deps.sqs, "send_message", send_message)
-
-    assert process_object(upload(aws_case), deps, "request-1") == "QUEUED"
-    assert send_message.call_count == 1
-    assert send_message.call_args.kwargs["DelaySeconds"] == 7
 
 
 def test_invalid_extension_rejected_without_queueing(aws_case):

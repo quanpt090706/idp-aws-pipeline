@@ -12,7 +12,6 @@ TV1/TV4/TV5 cần xác nhận khi ghép hệ thống; không đồng nghĩa mọ
 | Loại tài liệu | `INVOICE` hoặc `TRANSCRIPT` từ Documents do API TV1 tạo |
 | DynamoDB key | `PK=USER#{user_id}`, `SK=DOC#{document_id}`, đọc strongly consistent |
 | Chuyển trạng thái TV2 | Chỉ `UPLOAD_PENDING → QUEUED/REJECTED`, update có điều kiện |
-| `QUEUE_DELAY_SECONDS` | Validate trì hoãn giao message SQS (mặc định 2 giây, phạm vi 0–900 giây) để có thời gian cập nhật `QUEUED` trước khi Starter nhận message |
 | Bản ghi TV1 tạo | user_id, document_id, file_name, document_type, status, created_at, updated_at; nên có s3_key đúng key đã ký |
 | Trường QUEUED | size_bytes, content_type, s3_key, object_etag, queued_at, updated_at |
 | Trường REJECTED | reject_reason, reject_detail, rejected_at, updated_at |
