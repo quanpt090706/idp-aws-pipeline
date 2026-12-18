@@ -16,7 +16,7 @@ createServer(async (req, res) => {
       return;
     }
     const relative = pathname === "/" ? "index.html" : pathname.slice(1);
-    if (!/^(index\.html|styles\.css|app\.js|auth\.js|api\.js|format\.js|mock\.js|mock\/(invoice|transcript)\.json)$/.test(relative)) {
+    if (!/^(index\.html|styles\.css|app\.js|auth\.js|api\.js|format\.js|review\.js|mock\.js|mock\/(invoice|transcript)\.json)$/.test(relative)) {
       res.writeHead(404);
       res.end();
       return;

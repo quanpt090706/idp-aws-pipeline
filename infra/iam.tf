@@ -162,10 +162,10 @@ resource "aws_iam_role_policy" "workflow" {
       {
         Effect = "Allow"
         Action = "lambda:InvokeFunction"
-        Resource = [
+        Resource = concat([
           aws_lambda_function.start_job.arn,
           aws_lambda_function.notification.arn
-        ]
+        ], aws_lambda_function.vi_ocr[*].arn)
       }
     ]
   })

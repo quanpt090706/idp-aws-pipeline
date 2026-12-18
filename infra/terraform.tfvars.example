@@ -31,3 +31,7 @@ log_retention_days = 7
 notification_email = "your-verified-email@gmail.com"
 
 aws_profile = "idp-dev"
+
+# Sau khi push image vào ECR của stack, đặt digest thật để bật nhánh tiếng Việt.
+# Xem lambdas/vi_ocr/README.md
+vi_ocr_image_digest = null

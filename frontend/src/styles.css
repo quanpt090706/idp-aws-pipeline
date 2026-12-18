@@ -293,6 +293,7 @@ select:focus-visible {
 }
 .upload-panel form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   margin-top: 25px;
 }
@@ -304,6 +305,7 @@ label {
 select,
 input[type="file"] {
   width: 100%;
+  min-width: 0;
   min-height: 46px;
   border: 1px solid #d7dedb;
   border-radius: 9px;
@@ -585,4 +587,66 @@ footer {
   .brand strong {
     font-size: 14px;
   }
+}
+
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 20px 0;
+}
+.review-editor, .ocr-original {
+  margin-top: 24px;
+  border-top: 1px solid #dae2da;
+}
+.ocr-original summary {
+  padding: 18px 0;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14px;
+}
+.review-editor input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 11px;
+  margin: 6px 0;
+  background: #fff;
+  border: 1px solid #b7c8bf;
+  border-radius: 8px;
+  color: #142237;
+  font-size: 15px;
+  font-weight: 500;
+}
+.review-editor fieldset {
+  min-width: 0;
+  margin: 12px 0;
+  border: 1px solid #d7dedb;
+  border-radius: 10px;
+  padding: 14px;
+}
+.review-editor legend, .info-list, .review-errors, .field-issue {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.field-issue {
+  display: block;
+  color: #8d5911;
+  font-weight: 500;
+}
+.review-editor label button, .review-editor fieldset button {
+  margin: 6px 6px 0 0;
+  min-height: 34px;
+  padding: 7px 10px;
+}
+.review-errors { color: #a04130; }
+.confirmed, .info-list { color: #225e47; }
+.result-panel .result-message { margin-top: 14px; }
+.warning-list { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .review-actions .button { width: 100%; }
+  .document-item { flex-wrap: wrap; gap: 9px; }
+  .document-text { min-width: 110px; }
+  .section-heading { flex-wrap: wrap; }
 }

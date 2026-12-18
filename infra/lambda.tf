@@ -167,6 +167,7 @@ resource "aws_lambda_function" "parse" {
     variables = {
       JOB_CALLBACKS_TABLE  = aws_dynamodb_table.job_callbacks.name
       S3_RESULTS_BUCKET    = aws_s3_bucket.results.id
+      DOCUMENTS_TABLE      = aws_dynamodb_table.documents.name
       CONFIDENCE_THRESHOLD = tostring(var.confidence_threshold)
     }
   }

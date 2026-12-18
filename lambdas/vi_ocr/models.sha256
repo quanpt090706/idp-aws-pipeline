@@ -1,0 +1,6 @@
+9c8283fadb950f06f5d3400475f80d5355700ff315c9c48b7875e6ea66647d1c  .tools/vi/base.yml
+0df9feee197754c7381871e5dfd07c6f3e292a4853eece6f1af240923e57c907  .tools/vi/vgg-transformer.yml
+380512193a8b6cbf6fad80deacdc9b6939d10d473d199892fc6408d13775ea59  .tools/vi/vgg_transformer.pth
+05feef1acb00aa4cd7362b15f7f501fc4f99d7b1fa73c1c871e0c7b1504b0f5c  .tools/paddleocr-models/PP-OCRv5_mobile_det_infer/inference.json
+afa1820cb16c1fd0dad589d0f8b389139061c1ef6d68019685fd07be997dda5b  .tools/paddleocr-models/PP-OCRv5_mobile_det_infer/inference.pdiparams
+98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699  .tools/paddleocr-models/PP-OCRv5_mobile_det_infer/inference.yml

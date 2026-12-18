@@ -4,7 +4,7 @@ export const STATUS_LABELS = {
   UPLOAD_PENDING: "Chờ tải lên",
   QUEUED: "Đang xếp hàng",
   PROCESSING: "Đang xử lý",
-  SUCCEEDED: "Hoàn thành",
+  SUCCEEDED: "Đạt kiểm tra tự động",
   NEEDS_REVIEW: "Cần kiểm tra",
   FAILED: "Xử lý thất bại",
   REJECTED: "Tệp bị từ chối",
@@ -43,6 +43,7 @@ export function validateFile(file) {
 export function documentMessage(doc) {
   if (doc.status === "REJECTED") return REJECT_LABELS[doc.reject_reason] || "Tệp không được chấp nhận.";
   if (doc.status === "FAILED") return "Hệ thống chưa xử lý được tài liệu. Hãy thử lại sau.";
+  if (doc.confirmed_at) return "";
   if (doc.status === "NEEDS_REVIEW") return "Kết quả cần được kiểm tra trước khi sử dụng.";
   return "";
 }
@@ -60,6 +61,12 @@ export function displayValue(value) {
 
 export function warningText(warning) {
   if (typeof warning === "string") return warning;
+  if (warning?.severity === "INFO") return warning.message;
+  if (warning?.field === "invoice_date" && warning.raw_value) {
+    const options = Array.isArray(warning.candidates) ? warning.candidates.join(" hoặc ") : "";
+    const detail = options ? ` Có thể là ${options}.` : "";
+    return `${warning.message || "Hãy kiểm tra ngày hóa đơn."} Bản gốc ghi “${warning.raw_value}”.${detail}`;
+  }
   if (warning && typeof warning === "object") return warning.message || warning.code || "Cần kiểm tra kết quả.";
   return "Cần kiểm tra kết quả.";
 }

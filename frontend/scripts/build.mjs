@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
 const config = configFromEnv(process.env);
 await mkdir(dist, { recursive: true });
-for (const name of ["index.html", "styles.css", "app.js", "auth.js", "api.js", "format.js", "mock.js"]) {
+for (const name of ["index.html", "styles.css", "app.js", "auth.js", "api.js", "format.js", "review.js", "mock.js"]) {
   await cp(path.join(root, "src", name), path.join(dist, name));
 }
 await mkdir(path.join(dist, "mock"), { recursive: true });

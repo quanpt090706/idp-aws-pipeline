@@ -75,7 +75,7 @@
         {
           "Variable": "$.document_type",
           "StringEquals": "INVOICE",
-          "Next": "WaitForTextractInvoiceAnalysis"
+          "Next": "InspectInvoice"
         },
         {
           "Variable": "$.document_type",
@@ -84,6 +84,35 @@
         }
       ],
       "Default": "HandleInvalidDocumentType"
+    },
+
+    "InspectInvoice": {
+      "Type": "Task",
+      "Resource": "${VI_OCR_LAMBDA_ARN}",
+      "Parameters": {
+        "document.$": "$",
+        "execution_id.$": "$$.Execution.Id"
+      },
+      "TimeoutSeconds": 310,
+      "ResultPath": "$.ocr_result",
+      "Retry": [{
+        "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+        "IntervalSeconds": 2,
+        "MaxAttempts": 2,
+        "BackoffRate": 2.0
+      }],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error_info", "Next": "HandleFailure"}],
+      "Next": "RouteInvoice"
+    },
+
+    "RouteInvoice": {
+      "Type": "Choice",
+      "Choices": [{
+        "Variable": "$.ocr_result.route",
+        "StringEquals": "TEXTRACT",
+        "Next": "WaitForTextractInvoiceAnalysis"
+      }],
+      "Default": "EvaluateExtractionResult"
     },
 
     "WaitForTextractInvoiceAnalysis": {
@@ -177,6 +206,13 @@
         {
           "And": [
             { "Variable": "$.ocr_result.status", "StringEquals": "SUCCEEDED" },
+            { "Variable": "$.ocr_result.warnings", "IsPresent": false }
+          ],
+          "Next": "DefaultSuccessWarnings"
+        },
+        {
+          "And": [
+            { "Variable": "$.ocr_result.status", "StringEquals": "SUCCEEDED" },
             { "Variable": "$.ocr_result.s3_result_key", "IsPresent": true },
             { "Variable": "$.ocr_result.extracted", "IsPresent": true },
             { "Variable": "$.ocr_result.confidence", "IsPresent": true }
@@ -197,6 +233,13 @@
       "Default": "HandleUnexpectedOcrStatus"
     },
 
+    "DefaultSuccessWarnings": {
+      "Type": "Pass",
+      "Result": [],
+      "ResultPath": "$.ocr_result.warnings",
+      "Next": "EvaluateExtractionResult"
+    },
+
     "UpdateStatusSucceeded": {
       "Type": "Task",
       "Resource": "arn:aws:states:::dynamodb:updateItem",
@@ -207,11 +250,12 @@
           "PK": { "S.$": "States.Format('USER#{}', $.user_id)" },
           "SK": { "S.$": "States.Format('DOC#{}', $.document_id)" }
         },
-        "UpdateExpression": "SET #status = :succeeded, s3_result_key = :result_key, extracted = :extracted, confidence = :confidence, updated_at = :now",
+        "UpdateExpression": "SET #status = :succeeded, s3_result_key = :result_key, extracted = :extracted, warnings = :warnings, confidence = :confidence, updated_at = :now",
         "ConditionExpression": "attribute_exists(PK) AND #status = :processing AND sfn_execution_id = :exec_id",
         "ExpressionAttributeNames": { "#status": "status" },
         "ExpressionAttributeValues": {
           ":succeeded": { "S": "SUCCEEDED" },
+          ":warnings": { "S.$": "States.JsonToString($.ocr_result.warnings)" },
           ":processing": { "S": "PROCESSING" },
           ":exec_id": { "S.$": "$$.Execution.Id" },
           ":result_key": { "S.$": "$.ocr_result.s3_result_key" },

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from .inspection import resolve_invoice_date
+from .review import money_warnings
 from .common import (
+    DateOrder,
     LOW_CONFIDENCE_THRESHOLD,
     average_confidence,
     detect_currency,
     make_warning,
     normalize_label,
-    parse_date,
     parse_number,
 )
 
@@ -52,7 +54,31 @@ REQUIRED_FIELDS = ("vendor_name", "invoice_date", "total_amount")
 NUMERIC_FIELDS = {"subtotal", "tax_amount", "total_amount"}
 
 
-def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
+def check_invoice(fields: dict, scores: dict, warnings: list[dict]) -> None:
+    """Apply the same field and arithmetic checks to Textract and VietOCR invoices."""
+    for key in (*REQUIRED_FIELDS, "currency", "subtotal", "tax_amount", "invoice_number"):
+        if fields[key] is None:
+            if key in (*REQUIRED_FIELDS, "currency") and not any(w["field"] == key for w in warnings):
+                warnings.append(make_warning("MISSING_REQUIRED_FIELD", key, "Thiếu thông tin bắt buộc."))
+        elif key in scores:
+            score = scores[key]
+            if score is None:
+                warnings.append(make_warning("MISSING_CONFIDENCE", key, "Không có điểm tin cậy."))
+            elif score < LOW_CONFIDENCE_THRESHOLD:
+                warnings.append(make_warning(
+                    "LOW_CONFIDENCE", key, "Độ tin cậy thấp, hãy đối chiếu bản gốc.",
+                    confidence=round(score, 2), threshold=LOW_CONFIDENCE_THRESHOLD,
+                ))
+    warnings.extend(money_warnings(fields))
+
+
+def parse_invoice(
+    raw_response: dict[str, Any],
+    *,
+    date_order: DateOrder | None = None,
+    requested_date_order: str = "AUTO",
+    date_evidence: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """Convert raw Textract expense output into the shared normalized contract."""
 
     extracted: dict[str, Any] = {
@@ -69,6 +95,7 @@ def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
     field_confidences: dict[str, float] = {}
     currency_hints: list[str] = []
     item_confidences: list[float] = []
+    raw_date = None
 
     expense_documents = raw_response.get("ExpenseDocuments") or []
     if not expense_documents:
@@ -79,6 +106,11 @@ def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
                 "Textract did not return any expense document.",
             )
         )
+
+    if len(expense_documents) > 1:
+        warnings.append(make_warning(
+            "MULTIPLE_INVOICES", "document", "Phát hiện nhiều hóa đơn. Hãy tải riêng từng hóa đơn.",
+        ))
 
     for document in expense_documents:
         for summary_field in document.get("SummaryFields", []):
@@ -93,8 +125,13 @@ def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
             if confidence <= field_confidences.get(field_name, -1):
                 continue
 
+            if field_name == "invoice_date":
+                raw_date = str(value_detection["Text"])
+                field_confidences[field_name] = confidence
+                continue
+
             normalized_value = _normalize_summary_value(field_name, raw_value)
-            if normalized_value is None and field_name in NUMERIC_FIELDS | {"invoice_date"}:
+            if normalized_value is None and field_name in NUMERIC_FIELDS:
                 warnings.append(
                     make_warning(
                         "INVALID_FIELD_VALUE",
@@ -114,6 +151,8 @@ def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
         for group in document.get("LineItemGroups", []):
             for line_item in group.get("LineItems", []):
                 item, confidence, item_warnings = _parse_line_item(line_item)
+                for warning in item_warnings:
+                    warning["field"] = warning["field"].replace("items[]", f"items[{len(extracted['items'])}]")
                 warnings.extend(item_warnings)
                 if item is not None:
                     extracted["items"].append(item)
@@ -122,26 +161,14 @@ def parse_invoice(raw_response: dict[str, Any]) -> dict[str, Any]:
     if not extracted["currency"]:
         extracted["currency"] = detect_currency(*currency_hints)
 
-    for field_name in REQUIRED_FIELDS:
-        if extracted[field_name] is None:
-            warnings.append(
-                make_warning(
-                    "MISSING_REQUIRED_FIELD",
-                    field_name,
-                    "A required invoice field was not found.",
-                )
-            )
-        elif field_confidences.get(field_name, 0.0) < LOW_CONFIDENCE_THRESHOLD:
-            warnings.append(
-                make_warning(
-                    "LOW_CONFIDENCE",
-                    field_name,
-                    "The required invoice field has low OCR confidence.",
-                    confidence=round(field_confidences[field_name], 2),
-                    threshold=LOW_CONFIDENCE_THRESHOLD,
-                )
-            )
+    if raw_date is not None:
+        extracted["invoice_date"], warning = resolve_invoice_date(
+            raw_date, date_order, requested_date_order, date_evidence
+        )
+        if warning:
+            warnings.append(warning)
 
+    check_invoice(extracted, field_confidences, warnings)
     confidence_inputs = [field_confidences.get(field) for field in REQUIRED_FIELDS]
     confidence_inputs.extend(item_confidences)
     return {
@@ -168,8 +195,6 @@ def _summary_field_name(summary_field: dict[str, Any]) -> str | None:
 
 
 def _normalize_summary_value(field_name: str, raw_value: str) -> Any:
-    if field_name == "invoice_date":
-        return parse_date(raw_value)
     if field_name in NUMERIC_FIELDS:
         return parse_number(raw_value)
     if field_name == "currency":
@@ -209,7 +234,13 @@ def _parse_line_item(
             )
             continue
         item[field_name] = value
-        confidences.append(_confidence(value_detection, expense_field))
+        score = _confidence(value_detection, expense_field)
+        confidences.append(score)
+        if score < LOW_CONFIDENCE_THRESHOLD:
+            warnings.append(make_warning(
+                "LOW_CONFIDENCE", f"items[].{field_name}", "Hãy kiểm tra giá trị trên dòng hàng.",
+                confidence=score, threshold=LOW_CONFIDENCE_THRESHOLD,
+            ))
 
     if all(item[field] is None for field in ("description", "quantity", "unit_price", "amount")):
         warnings.append(
@@ -228,16 +259,6 @@ def _parse_line_item(
                 "INCOMPLETE_LINE_ITEM",
                 "items[]",
                 "A line item is missing its description or amount.",
-            )
-        )
-    if item["confidence"] < LOW_CONFIDENCE_THRESHOLD:
-        warnings.append(
-            make_warning(
-                "LOW_CONFIDENCE",
-                "items[]",
-                "A line item has low OCR confidence.",
-                confidence=item["confidence"],
-                threshold=LOW_CONFIDENCE_THRESHOLD,
             )
         )
     return item, item["confidence"], warnings

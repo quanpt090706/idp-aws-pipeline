@@ -91,6 +91,7 @@ def sns_event(status="SUCCEEDED", api="StartExpenseAnalysis"):
 
 @pytest.fixture(autouse=True)
 def configured_environment(monkeypatch):
+    monkeypatch.setenv("DOCUMENTS_TABLE", "documents")
     monkeypatch.setenv("JOB_CALLBACKS_TABLE", "job-callbacks")
     monkeypatch.setenv("S3_RESULTS_BUCKET", "results-bucket")
     monkeypatch.setenv("CONFIDENCE_THRESHOLD", "80")
@@ -153,6 +154,29 @@ def test_low_confidence_result_is_marked_for_review(monkeypatch):
     output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
     assert output["status"] == "NEEDS_REVIEW"
     assert any(warning["code"] == "LOW_CONFIDENCE" for warning in output["warnings"])
+
+
+def test_ambiguous_invoice_date_is_marked_for_review(monkeypatch):
+    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    date_field = next(
+        field
+        for field in raw["ExpenseDocuments"][0]["SummaryFields"]
+        if field["Type"]["Text"] == "INVOICE_RECEIPT_DATE"
+    )
+    date_field["ValueDetection"]["Text"] = "03/04/2025"
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
+
+    result = handler.lambda_handler(sns_event(), None)
+
+    assert result["results"][0]["status"] == "NEEDS_REVIEW"
+    output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
+    assert output["status"] == "NEEDS_REVIEW"
+    assert output["extracted"]["invoice_date"] is None
+    warning, = output["warnings"]
+    assert warning["code"] == "AMBIGUOUS_DATE"
+    assert warning["field"] == "invoice_date"
+    assert warning["raw_value"] == "03/04/2025"
+    assert warning["candidates"] == ["2025-03-04", "2025-04-03"]
 
 
 def test_transcript_callback_uses_document_analysis(monkeypatch):
@@ -241,3 +265,117 @@ def test_invalid_sns_message_is_rejected():
 
     with pytest.raises(ValueError, match="not valid JSON"):
         handler.lambda_handler(event, None)
+
+
+def test_upload_hints_cross_checked_against_textract(monkeypatch):
+    import boto3
+    from moto import mock_aws
+
+    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    fields = raw["ExpenseDocuments"][0]["SummaryFields"]
+    date_field = next(f for f in fields if f["Type"]["Text"] == "INVOICE_RECEIPT_DATE")
+    date_field["ValueDetection"]["Text"] = "25/04/2025"
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
+    with mock_aws():
+        table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName="documents",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        key = {"PK": "USER#user-001", "SK": "DOC#doc-001"}
+        table.put_item(Item={
+            **key, "document_type": "INVOICE", "status": "PROCESSING",
+            "requested_language": "en", "requested_date_order": "MDY",
+        })
+        ddb = boto3.client("dynamodb", region_name="us-east-1")
+        update_callback = clients["dynamodb"].update_item
+
+        def update_item(**kwargs):
+            if kwargs["TableName"] == "documents":
+                return ddb.update_item(**kwargs)
+            return update_callback(**kwargs)
+
+        monkeypatch.setattr(clients["dynamodb"], "update_item", update_item)
+        handler.lambda_handler(sns_event(), None)
+        row = table.get_item(Key=key)["Item"]
+        assert (row["requested_language"], row["requested_date_order"]) == ("en", "MDY")
+        assert row["detected_language"] == row["effective_language"] == "vi"
+        assert row["detected_document_type"] == "INVOICE"
+        assert row["ocr_engine"] == "TEXTRACT"
+
+    output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
+    assert output["status"] == "NEEDS_REVIEW"
+    assert output["extracted"]["invoice_date"] is None
+    warnings = {warning["code"]: warning for warning in output["warnings"]}
+    assert set(warnings) == {"LANGUAGE_MISMATCH", "DATE_ORDER_MISMATCH"}
+    assert warnings["DATE_ORDER_MISMATCH"]["candidates"] == ["2025-04-25"]
+    assert warnings["DATE_ORDER_MISMATCH"]["raw_value"] == "25/04/2025"
+
+
+@pytest.mark.parametrize("change,field,code", [
+    ("total", "total_amount", "TOTAL_MISMATCH"),
+    ("quantity", "items[0].amount", "LINE_ITEM_MISMATCH"),
+    ("item_score", "items[0].quantity", "LOW_CONFIDENCE"),
+    ("tax_score", "tax_amount", "LOW_CONFIDENCE"),
+])
+def test_high_average_cannot_hide_invoice_errors(monkeypatch, change, field, code):
+    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    expense = raw["ExpenseDocuments"][0]
+    summary = {f["Type"]["Text"]: f["ValueDetection"] for f in expense["SummaryFields"]}
+    row = expense["LineItemGroups"][0]["LineItems"][0]["LineItemExpenseFields"]
+    quantity = next(f["ValueDetection"] for f in row if f["Type"]["Text"] == "QUANTITY")
+    if change == "total":
+        summary["TOTAL"]["Text"] = "451.000 VND"
+    elif change == "quantity":
+        quantity["Text"] = "3"
+    elif change == "item_score":
+        quantity["Confidence"] = 60
+    else:
+        summary["TAX"]["Confidence"] = 70
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
+    handler.lambda_handler(sns_event(), None)
+    output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
+    assert output["status"] == "NEEDS_REVIEW" and output["confidence"] > 90
+    assert (code, field) in [(w["code"], w["field"]) for w in output["warnings"]]
+
+
+def test_resolved_date_is_informational(monkeypatch):
+    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    expense = raw["ExpenseDocuments"][0]
+    expense["Blocks"] = [{"BlockType": "LINE", "Text": "Hạn thanh toán 25/04/2025"}]
+    field = next(f for f in expense["SummaryFields"] if f["Type"]["Text"] == "INVOICE_RECEIPT_DATE")
+    field["ValueDetection"]["Text"] = "03/04/2025"
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
+    handler.lambda_handler(sns_event(), None)
+    output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
+    assert output["status"] == "SUCCEEDED"
+    assert output["extracted"]["invoice_date"] == "2025-04-03"
+    assert output["warnings"][0]["severity"] == "INFO"
+
+
+def test_english_transcript_remains_on_textract(monkeypatch):
+    raw = load_json(FIXTURES / "textract" / "transcript.json")
+    labels = {
+        "word-key-id": "Student ID", "word-key-name-1": "Student", "word-key-name-2": "Name",
+        "word-key-school": "University", "word-key-year-1": "Academic", "word-key-year-2": "Year",
+        "word-h11": "Course", "word-h12": "Code", "word-h21": "Course", "word-h22": "Name",
+        "word-h31": "Credits", "word-h32": "", "word-h4": "Score", "word-24": "8.5",
+    }
+    for block in raw["Blocks"]:
+        if block["Id"] in labels:
+            block["Text"] = labels[block["Id"]]
+    clients = install_clients(monkeypatch, item=dynamodb_item(document_type="TRANSCRIPT"), pages=[raw])
+    handler.lambda_handler(sns_event(api="StartDocumentAnalysis"), None)
+    output = json.loads(clients["stepfunctions"].success_calls[0]["output"])
+    assert output["status"] == "SUCCEEDED" and not output["warnings"]
+    assert output["extracted"] == load_json(FIXTURES / "expected" / "transcript.json")["extracted"]
+    inspection = clients["dynamodb"].update_calls[0]["ExpressionAttributeValues"]
+    assert inspection[":detected"] == {"S": "en"}
+    assert inspection[":engine"] == {"S": "TEXTRACT"}

@@ -1,8 +1,11 @@
+import { ApiError } from "./api.js";
+
 const KEY = "idp-tv1-mock-documents";
 
 export class MockApi {
   constructor(storage, fetchImpl = globalThis.fetch.bind(globalThis)) {
     this.storage = storage;
+    this.files = new Map();
     this.fetch = fetchImpl;
   }
 
@@ -13,10 +16,11 @@ export class MockApi {
 
   save(documents) { this.storage.setItem(KEY, JSON.stringify(documents)); }
 
-  async create(file, documentType) {
+  async create(file, documentType, contentType, { language = "AUTO", date_order = "AUTO" } = {}) {
     const now = new Date().toISOString();
     const document = {
       document_id: crypto.randomUUID(), document_type: documentType,
+      requested_language: language, requested_date_order: date_order,
       file_name: file.name, status: "UPLOAD_PENDING",
       created_at: now, updated_at: now,
     };
@@ -24,9 +28,10 @@ export class MockApi {
     return { document };
   }
 
-  async upload(created) {
+  async upload(created, file) {
     const documents = this.read();
     const document = documents.find(doc => doc.document_id === created.document.document_id);
+    if (file) this.files.set(document.document_id, URL.createObjectURL(file));
     document.status = "PROCESSING";
     document.ready_at = Date.now() + 2500;
     document.updated_at = new Date().toISOString();
@@ -42,6 +47,27 @@ export class MockApi {
     };
   }
 
+  async original(id) {
+    const url = this.files.get(id);
+    if (!url) throw new Error("Bản demo chỉ giữ tệp gốc đến khi tải lại trang.");
+    return { url };
+  }
+
+  async confirm(id, version, confirmed) {
+    const documents = this.read();
+    const document = documents.find(doc => doc.document_id === id);
+    if (!document || !["SUCCEEDED", "NEEDS_REVIEW"].includes(document.status)) {
+      throw new ApiError("NOT_REVIEWABLE", 409);
+    }
+    if ((document.review_version || 0) !== version) throw new ApiError("STALE_REVIEW", 409);
+    const now = new Date().toISOString();
+    Object.assign(document, {
+      confirmed, confirmed_by: "demo", confirmed_at: now, updated_at: now, review_version: version + 1,
+    });
+    this.save(documents);
+    return { document };
+  }
+
   async detail(id) {
     const documents = this.read();
     const document = documents.find(doc => doc.document_id === id);
@@ -52,7 +78,9 @@ export class MockApi {
       if (!response.ok) throw new Error("Không tải được dữ liệu mẫu.");
       const result = await response.json();
       Object.assign(document, result, {
-        status: "SUCCEEDED", updated_at: new Date().toISOString(),
+        status: result.warnings?.some(w => w.severity !== "INFO") || result.confidence < 80
+          ? "NEEDS_REVIEW" : "SUCCEEDED",
+        updated_at: new Date().toISOString(),
       });
       delete document.ready_at;
       this.save(documents);

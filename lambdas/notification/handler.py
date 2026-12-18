@@ -99,6 +99,8 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
     status = ocr.get("status") or event.get("status") or "UNKNOWN"
 
     raw_conf = ocr.get("confidence") if "confidence" in ocr else event.get("confidence")
+    if ocr.get("route") == "PDF_TEXT":
+        raw_conf = None
     confidence_str = f"{raw_conf}%" if raw_conf is not None and str(raw_conf) != "N/A" else "Không có"
 
     # Trích xuất summary: Hỗ trợ cả dict và chuỗi JSON (json.loads)
@@ -118,6 +120,10 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
     warnings: List[str] = ocr.get("warnings") or event.get("warnings") or []
     if not isinstance(warnings, list):
         warnings = [str(warnings)]
+    warnings = [
+        (w.get("message") or w.get("code") or "Hãy kiểm tra tài liệu.") if isinstance(w, dict) else str(w)
+        for w in warnings if not isinstance(w, dict) or w.get("severity") != "INFO"
+    ]
 
     error_info = event.get("error_info") or ocr.get("error_info") or {}
 
