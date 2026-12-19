@@ -40,9 +40,10 @@ Textract đọc tài liệu tiếng Anh nên image này chỉ quyết định h�
 và ảnh. Bản sau chuyển cả 6 tệp sang Textract. Bản trước chuyển đúng 4 tệp; hóa đơn gửi tới `HOA DON Trading Ltd`
 bị nhận là song ngữ và đi vào nhánh tiếng Việt.
 
-## Số liệu từ Lambda thật (bản trước)
+## Số liệu từ Lambda thật
 
-Các dòng REPORT của `idp-dev-vi-ocr` (3008 MB) đang chạy bản trước tối ưu, đọc từ CloudWatch ngày 19/12/2026:
+Các dòng REPORT của `idp-dev-vi-ocr` (3008 MB), đọc từ CloudWatch ngày 19/12/2026. Image này được deploy ngày 18/12,
+trước khi có các tối ưu ở trên; chưa đối chiếu digest với commit cụ thể.
 
 | Lượt | Init | Duration | Billed |
 |---|---:|---:|---:|
