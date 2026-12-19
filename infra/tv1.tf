@@ -137,8 +137,15 @@ resource "aws_cognito_user_pool_client" "frontend" {
 }
 
 data "archive_file" "document_api_zip" {
-  type        = "zip"
-  source_dir  = "${path.module}/../lambdas/document-api"
+  type = "zip"
+  source {
+    filename = "handler.py"
+    content  = file("${path.module}/../lambdas/document-api/handler.py")
+  }
+  source {
+    filename = "review.py"
+    content  = file("${path.module}/../lambdas/parse/parsers/review.py")
+  }
   output_path = "${path.module}/build/document_api.zip"
 }
 
@@ -169,12 +176,18 @@ resource "aws_iam_role_policy" "document_api" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"]
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.documents.arn
       },
       {
+        # GET /documents đọc GSI-user-created để sắp theo created_at giảm dần.
         Effect   = "Allow"
-        Action   = ["s3:PutObject"]
+        Action   = "dynamodb:Query"
+        Resource = "${aws_dynamodb_table.documents.arn}/index/GSI-user-created"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${aws_s3_bucket.upload.arn}/uploads/*"
       }
     ]
@@ -189,6 +202,17 @@ resource "aws_lambda_function" "document_api" {
   runtime          = "python3.12"
   role             = var.use_lab_role ? local.lambda_role_arn : aws_iam_role.document_api[0].arn
   timeout          = 15
+  layers           = [aws_lambda_layer_version.aws_sdk.arn]
+
+  logging_config {
+    log_format = "Text"
+    log_group  = aws_cloudwatch_log_group.lambda["document-api"].name
+  }
+
+  tracing_config {
+    mode = var.enable_xray ? "Active" : "PassThrough"
+  }
+
   environment {
     variables = {
       DOCUMENTS_TABLE = aws_dynamodb_table.documents.name
@@ -227,7 +251,10 @@ resource "aws_apigatewayv2_integration" "document_api" {
 }
 
 resource "aws_apigatewayv2_route" "document_api" {
-  for_each           = toset(["POST /documents", "GET /documents", "GET /documents/{document_id}"])
+  for_each = toset([
+    "POST /documents", "GET /documents", "GET /documents/{document_id}",
+    "GET /documents/{document_id}/original", "POST /documents/{document_id}/confirm",
+  ])
   api_id             = aws_apigatewayv2_api.document_api.id
   route_key          = each.value
   target             = "integrations/${aws_apigatewayv2_integration.document_api.id}"

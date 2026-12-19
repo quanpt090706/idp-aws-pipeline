@@ -16,11 +16,14 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 import boto3
+from botocore.exceptions import ClientError
 
 try:  # Package import for local tests.
     from .parsers import parse_invoice, parse_transcript
+    from .parsers.inspection import Inspection, inspect_document, ocr_text
 except ImportError:  # Top-level import in the Lambda ZIP.
     from parsers import parse_invoice, parse_transcript
+    from parsers.inspection import Inspection, inspect_document, ocr_text
 
 
 LOGGER = logging.getLogger(__name__)
@@ -56,14 +59,13 @@ def _process_notification(
         LOGGER.info("Skipping duplicate Textract callback job_id=%s", job_id)
         return {"job_id": job_id, "status": "ALREADY_COMPLETED"}
 
-    task_token = _required_text(callback, "task_token")
+    _required_text(callback, "task_token")
     document_id = _required_text(callback, "document_id")
 
     if textract_status not in SUCCESS_STATUSES:
         cause = str(notification.get("StatusMessage") or textract_status)
-        _send_failure(task_token, cause)
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, "FAILED", None
+        _deliver_callback(
+            settings["job_callbacks_table"], job_id, callback, "FAILED", None, cause=cause
         )
         LOGGER.warning(
             "Textract job failed document_id=%s job_id=%s status=%s",
@@ -76,7 +78,17 @@ def _process_notification(
     try:
         document_type = _document_type(callback, notification)
         raw_result = _get_all_results(job_id, document_type)
-        normalized = _normalize_result(document_type, raw_result)
+        inspection = inspect_document(ocr_text(raw_result))
+        language, order = _record_inspection(
+            settings["documents_table"], callback, document_type, inspection
+        )
+        if document_type == "INVOICE":
+            normalized = parse_invoice(
+                raw_result, requested_date_order=order, date_evidence=inspection.date_orders
+            )
+        else:
+            normalized = parse_transcript(raw_result)
+        normalized["warnings"].extend(inspection.warnings(language, document_type))
         if textract_status == "PARTIAL_SUCCESS":
             normalized["warnings"].append(
                 {
@@ -86,55 +98,43 @@ def _process_notification(
                 }
             )
 
-        result_key = _result_key(
-            _required_text(callback, "user_id"), document_id
+        output = store_result(
+            settings["s3_results_bucket"], _required_text(callback, "user_id"),
+            document_id, raw_result, normalized,
         )
-        _store_raw_result(settings["s3_results_bucket"], result_key, raw_result)
-
-        result_status = _result_status(normalized)
-        output = {
-            "status": result_status,
-            "s3_result_key": result_key,
-            "confidence": normalized["confidence"],
-            "extracted": normalized["extracted"],
-            "warnings": normalized["warnings"],
-        }
+        result_key, result_status = output["s3_result_key"], output["status"]
         output_json = json.dumps(
             output, ensure_ascii=False, separators=(",", ":"), default=_json_default
         )
         if len(output_json.encode("utf-8")) > MAX_CALLBACK_BYTES:
             raise RuntimeError("Normalized callback exceeds the safe payload size.")
 
-        _client("stepfunctions").send_task_success(
-            taskToken=task_token,
-            output=output_json,
-        )
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, result_status, result_key
-        )
-        LOGGER.info(
-            "Completed Textract callback document_id=%s job_id=%s status=%s",
-            document_id,
-            job_id,
-            result_status,
-        )
-        return {
-            "job_id": job_id,
-            "document_id": document_id,
-            "status": result_status,
-            "s3_result_key": result_key,
-        }
     except Exception as error:
         LOGGER.exception(
             "Failed to process Textract result document_id=%s job_id=%s",
             document_id,
             job_id,
         )
-        _send_failure(task_token, str(error))
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, "FAILED", None
+        _deliver_callback(
+            settings["job_callbacks_table"], job_id, callback, "FAILED", None, cause=str(error)
         )
         return {"job_id": job_id, "status": "FAILED"}
+
+    _deliver_callback(
+        settings["job_callbacks_table"], job_id, callback, result_status, result_key, output=output_json
+    )
+    LOGGER.info(
+        "Completed Textract callback document_id=%s job_id=%s status=%s",
+        document_id,
+        job_id,
+        result_status,
+    )
+    return {
+        "job_id": job_id,
+        "document_id": document_id,
+        "status": result_status,
+        "s3_result_key": result_key,
+    }
 
 
 def _notifications(event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -166,6 +166,7 @@ def _notifications(event: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _settings() -> dict[str, str]:
     names = {
+        "documents_table": "DOCUMENTS_TABLE",
         "job_callbacks_table": "JOB_CALLBACKS_TABLE",
         "s3_results_bucket": "S3_RESULTS_BUCKET",
     }
@@ -249,19 +250,73 @@ def _merge_result_page(
             combined[key] = value
 
 
-def _normalize_result(
-    document_type: str, raw_result: dict[str, Any]
-) -> dict[str, Any]:
-    if document_type == "INVOICE":
-        return parse_invoice(raw_result)
-    return parse_transcript(raw_result)
+def store_result(bucket, user_id, document_id, raw_result, normalized):
+    """Store raw data in S3 and return only the normalized workflow payload."""
+    result_key = _result_key(user_id, document_id)
+    _store_raw_result(bucket, result_key, raw_result)
+
+    threshold = float(os.environ.get("CONFIDENCE_THRESHOLD", "80.0"))
+    if normalized["confidence"] < threshold and raw_result.get("engine") != "PDF_TEXT":
+        normalized["warnings"].append({
+            "field": "document", "code": "LOW_OVERALL_CONFIDENCE",
+            "message": f"Độ tin cậy tổng thể dưới ngưỡng {threshold:g}%.",
+        })
+    result_status = _result_status(normalized)
+    return {
+        "status": result_status,
+        "s3_result_key": result_key,
+        "confidence": normalized["confidence"],
+        "extracted": normalized["extracted"],
+        "warnings": normalized["warnings"],
+    }
+
+
+def _record_inspection(
+    table: str, callback: dict[str, Any], document_type: str, inspection: Inspection,
+    *, engine: str = "TEXTRACT", execution_id: str | None = None,
+) -> tuple[str, str]:
+    """Save OCR signals and read the original upload hints in the same operation."""
+    user_id = _required_text(callback, "user_id")
+    document_id = _required_text(callback, "document_id")
+    language = inspection.language
+    guard = "#s = :processing AND document_type = :kind"
+    if execution_id:
+        guard += " AND sfn_execution_id = :execution"
+    response = _client("dynamodb").update_item(
+        TableName=table,
+        Key={"PK": {"S": f"USER#{user_id}"}, "SK": {"S": f"DOC#{document_id}"}},
+        ConditionExpression=guard,
+        ExpressionAttributeNames={"#s": "status"},
+        UpdateExpression=(
+            "SET detected_language = :detected, effective_language = :effective, "
+            "detected_document_type = :detected_type, ocr_engine = :engine"
+        ),
+        ExpressionAttributeValues={
+            ":processing": {"S": "PROCESSING"},
+            ":kind": {"S": document_type},
+            ":detected": {"S": language},
+            ":effective": {"S": language if language in ("vi", "en") else "UNKNOWN"},
+            ":detected_type": {"S": inspection.document_type},
+            ":engine": {"S": engine},
+            **({":execution": {"S": execution_id}} if execution_id else {}),
+        },
+        ReturnValues="ALL_NEW",
+    )
+    attributes = response.get("Attributes", {})
+    return (
+        attributes.get("requested_language", {}).get("S", "AUTO"),
+        attributes.get("requested_date_order", {}).get("S", "AUTO"),
+    )
 
 
 def _result_status(normalized: dict[str, Any]) -> str:
     threshold = float(os.environ.get("CONFIDENCE_THRESHOLD", "80.0"))
     confidence = float(normalized.get("confidence") or 0.0)
     warnings = normalized.get("warnings") or []
-    return "NEEDS_REVIEW" if warnings or confidence < threshold else "SUCCEEDED"
+    needs_review = any(
+        not isinstance(w, dict) or w.get("severity") != "INFO" for w in warnings
+    )
+    return "NEEDS_REVIEW" if needs_review or confidence < threshold else "SUCCEEDED"
 
 
 def _result_key(user_id: str, document_id: str) -> str:
@@ -288,12 +343,44 @@ def _store_raw_result(
     )
 
 
-def _send_failure(task_token: str, cause: str) -> None:
-    _client("stepfunctions").send_task_failure(
-        taskToken=task_token,
-        error="TextractExecutionError",
-        cause=(cause or "Textract processing failed.")[:1_000],
-    )
+def _deliver_callback(
+    table: str, job_id: str, callback: dict[str, Any], status: str, result_key: str | None,
+    *, output: str | None = None, cause: str = "",
+) -> None:
+    """Retry a stale token once if StartJob replaced it for this same job."""
+    client = _client("stepfunctions")
+    token = _required_text(callback, "task_token")
+
+    def send(current_token: str) -> None:
+        if output is not None:
+            client.send_task_success(taskToken=current_token, output=output)
+        else:
+            client.send_task_failure(
+                taskToken=current_token, error="TextractExecutionError",
+                cause=(cause or "Textract processing failed.")[:1_000],
+            )
+
+    try:
+        send(token)
+    except ClientError as error:
+        if error.response["Error"]["Code"] not in {"TaskTimedOut", "InvalidToken", "TaskDoesNotExist"}:
+            raise
+        current = _load_callback(table, job_id)
+        if current.get("callback_status") == "COMPLETED":
+            return
+        if any(current.get(k) != callback.get(k) for k in ("user_id", "document_id", "document_type", "attempt")):
+            raise
+        replacement = _required_text(current, "task_token")
+        if replacement == token:
+            raise
+        token = replacement
+        send(token)
+
+    # Once Step Functions accepted the callback, never send the opposite outcome.
+    try:
+        _mark_completed(table, job_id, status, result_key, token)
+    except Exception:
+        LOGGER.exception("Failed to mark Textract callback completed job_id=%s", job_id)
 
 
 def _mark_completed(
@@ -301,8 +388,10 @@ def _mark_completed(
     job_id: str,
     status: str,
     result_key: str | None,
+    token: str,
 ) -> None:
     values: dict[str, dict[str, str]] = {
+        ":token": {"S": token},
         ":callback_status": {"S": "COMPLETED"},
         ":result_status": {"S": status},
         ":completed_at": {"S": datetime.now(timezone.utc).isoformat()},
@@ -318,6 +407,7 @@ def _mark_completed(
         TableName=table_name,
         Key={"job_id": {"S": job_id}},
         UpdateExpression=expression,
+        ConditionExpression="task_token = :token",
         ExpressionAttributeValues=values,
     )
 

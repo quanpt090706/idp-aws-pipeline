@@ -67,6 +67,21 @@ output "sqs_dlq_arn" {
   value       = aws_sqs_queue.ingestion_dlq.arn
 }
 
+output "sqs_validate_failures_name" {
+  description = "Tên hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.name
+}
+
+output "sqs_validate_failures_url" {
+  description = "URL hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.url
+}
+
+output "sqs_validate_failures_arn" {
+  description = "ARN hàng đợi lưu sự kiện Validate lỗi"
+  value       = aws_sqs_queue.validate_failures.arn
+}
+
 # --- 3. Data Layer (DynamoDB) ---
 output "dynamodb_documents_table_name" {
   description = "Tên bảng DynamoDB chính lưu tài liệu đã bóc tách"
@@ -139,4 +154,24 @@ output "textract_role_arn" {
 output "step_functions_arn" {
   description = "ARN của Step Functions State Machine điều phối"
   value       = aws_sfn_state_machine.pipeline.arn
+}
+
+# --- 7. Cấu hình cho scripts/tv2_preflight.py và tv2_smoke.py ---
+# terraform -chdir=infra output -json tv2_config > build/tv2/aws-dev.json
+data "aws_caller_identity" "current" {}
+
+output "tv2_config" {
+  description = "Định danh không bí mật để TV2 chạy preflight/smoke trên root stack"
+  value = {
+    region                      = var.aws_region
+    expected_account_id         = data.aws_caller_identity.current.account_id
+    upload_bucket               = aws_s3_bucket.upload.id
+    documents_table             = aws_dynamodb_table.documents.name
+    processing_queue_url        = aws_sqs_queue.processing.url
+    processing_dlq_url          = aws_sqs_queue.ingestion_dlq.url
+    validate_failures_queue_url = aws_sqs_queue.validate_failures.url
+    state_machine_arn           = aws_sfn_state_machine.pipeline.arn
+    validate_function_name      = aws_lambda_function.validate.function_name
+    starter_function_name       = aws_lambda_function.workflow_starter.function_name
+  }
 }

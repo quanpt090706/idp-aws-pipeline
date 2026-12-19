@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal
 
 
 LOW_CONFIDENCE_THRESHOLD = 80.0
@@ -40,27 +40,69 @@ def make_warning(
     return result
 
 
-def parse_date(value: str | None) -> str | None:
-    """Normalize common unambiguous invoice dates to ISO 8601."""
+DateOrder = Literal["DMY", "MDY"]
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+ENGLISH_MONTHS = {
+    label: number
+    for number, name in enumerate(_MONTH_NAMES, start=1)
+    for label in (name, name[:3])
+}
+ENGLISH_MONTHS["sept"] = 9
 
-    if not value:
-        return None
-    candidate = value.strip()
-    formats = (
-        "%Y-%m-%d",
-        "%Y/%m/%d",
-        "%d/%m/%Y",
-        "%d-%m-%Y",
-        "%d.%m.%Y",
-        "%d/%m/%y",
-        "%d-%m-%y",
+
+def parse_date(value: str | None, *, date_order: DateOrder | None = None) -> str | None:
+    """Return an ISO date only when there is one valid interpretation."""
+    candidates = date_candidates(value, date_order=date_order)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def date_candidates(
+    value: str | None, *, date_order: DateOrder | None = None
+) -> list[str]:
+    """Return distinct valid ISO dates, applying an explicit order to numeric dates."""
+    text = " ".join(unicodedata.normalize("NFC", value or "").lower().split())
+    year_first = re.fullmatch(r"([0-9]{4})([-/])([0-9]{1,2})\2([0-9]{1,2})", text)
+    vietnamese = re.fullmatch(
+        r"(?:ngày|ngay) ([0-9]{1,2}) (?:tháng|thang) ([0-9]{1,2}) (?:năm|nam) ([0-9]{4})",
+        text,
     )
-    for date_format in formats:
+    month_first = re.fullmatch(r"([a-z]+)\.? ([0-9]{1,2})(?:st|nd|rd|th)?,? ([0-9]{4})", text)
+    day_first = re.fullmatch(r"([0-9]{1,2})(?:st|nd|rd|th)? ([a-z]+)\.?,? ([0-9]{4})", text)
+    numeric = re.fullmatch(r"([0-9]{1,2})([-/.])([0-9]{1,2})\2([0-9]{4}|[0-9]{2})", text)
+
+    if year_first:
+        year, _, month, day = year_first.groups()
+        parts = [(year, int(month), int(day))]
+    elif vietnamese:
+        day, month, year = vietnamese.groups()
+        parts = [(year, int(month), int(day))]
+    elif month_first or day_first:
+        if month_first:
+            month_name_text, day, year = month_first.groups()
+        else:
+            day, month_name_text, year = day_first.groups()
+        parts = [(year, ENGLISH_MONTHS.get(month_name_text, 0), int(day))]
+    elif numeric:
+        first, _, second, year = numeric.groups()
+        dmy = (year, int(second), int(first))
+        mdy = (year, int(first), int(second))
+        parts = {"DMY": [dmy], "MDY": [mdy], None: [dmy, mdy]}[date_order]
+    else:
+        return []
+
+    candidates = set()
+    for year_text, month, day in parts:
+        year = int(year_text)
+        if len(year_text) == 2:
+            year += 2000 if year < 69 else 1900
         try:
-            return datetime.strptime(candidate, date_format).date().isoformat()
+            candidates.add(date(year, month, day).isoformat())
         except ValueError:
             continue
-    return None
+    return sorted(candidates)
 
 
 def parse_number(value: str | int | float | Decimal | None) -> int | float | None:

@@ -78,3 +78,25 @@ variable "notification_email" {
     error_message = "notification_email phải là địa chỉ email đã verify trong SES."
   }
 }
+
+variable "aws_profile" {
+  description = "AWS CLI profile dùng để deploy (tài khoản cá nhân: idp-dev)"
+  type        = string
+  default     = "default"
+}
+variable "alert_email" {
+  description = "Email nhận cảnh báo CloudWatch qua SNS (phải bấm xác nhận trong email). Để null nếu chưa cần."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alert_email == null || can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", var.alert_email))
+    error_message = "alert_email phải là địa chỉ email hợp lệ hoặc null."
+  }
+}
+
+variable "enable_xray" {
+  description = "Bật X-Ray Active tracing cho Lambda và Step Functions. Mặc định tắt vì role AWS Academy có thể thiếu quyền xray:*."
+  type        = bool
+  default     = false
+}

@@ -98,7 +98,7 @@ Không lấy byte giả trong `tests/helpers.py` làm mẫu OCR.
 .\.venv\Scripts\python.exe scripts\tv2_smoke.py --config build\tv2\aws-dev.json --samples tests\samples --profile $tv5Profile --confirm-dev-write
 ```
 
-Smoke tạo dữ liệu thử, kiểm tra 7 ca và lưu báo cáo thật tại `build/tv2/smoke-<run_id>.json`.
+Smoke tạo dữ liệu thử, kiểm tra 9 ca và lưu báo cáo thật tại `build/tv2/smoke-<run_id>.json`.
 Script chờ hết cửa sổ `--timeout` sau upload (mặc định 180s), có vòng quét cuối tại/sau deadline
 và giữ lỗi đã thấy. `observation` ghi thời lượng thực tế; API chậm có thể làm vượt thời lượng yêu cầu.
 Kết quả không chứng minh vĩnh viễn không có execution, không phải số đo p95.

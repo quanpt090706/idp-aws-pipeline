@@ -1,8 +1,9 @@
 export class ApiError extends Error {
-  constructor(code, status) {
+  constructor(code, status, issues = []) {
     super(code);
     this.code = code;
     this.status = status;
+    this.issues = issues;
   }
 }
 
@@ -13,7 +14,7 @@ export class DocumentApi {
     this.fetch = fetchImpl;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, signal) {
     const token = this.getToken();
     if (!token) throw new ApiError("SESSION_EXPIRED", 401);
     const response = await this.fetch(`${this.baseUrl}${path}`, {
@@ -23,16 +24,18 @@ export class DocumentApi {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
     let data;
     try { data = await response.json(); } catch { data = {}; }
-    if (!response.ok) throw new ApiError(data.error || "API_ERROR", response.status);
+    if (!response.ok) throw new ApiError(data.error || "API_ERROR", response.status, data.issues);
     return data;
   }
 
-  async create(file, documentType, contentType) {
+  async create(file, documentType, contentType, { language, date_order } = {}) {
     return this.request("POST", "/documents", {
       file_name: file.name, document_type: documentType, content_type: contentType,
+      language, date_order,
     });
   }
 
@@ -49,7 +52,17 @@ export class DocumentApi {
     return this.request("GET", `/documents?${query}`);
   }
 
-  async detail(id) {
-    return this.request("GET", `/documents/${encodeURIComponent(id)}`);
+  original(id) {
+    return this.request("GET", `/documents/${encodeURIComponent(id)}/original`);
+  }
+
+  confirm(id, version, confirmed) {
+    return this.request("POST", `/documents/${encodeURIComponent(id)}/confirm`, {
+      review_version: version, confirmed,
+    });
+  }
+
+  async detail(id, signal) {
+    return this.request("GET", `/documents/${encodeURIComponent(id)}`, undefined, signal);
   }
 }

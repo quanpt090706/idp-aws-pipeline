@@ -5,8 +5,8 @@ import json
 import unittest
 from pathlib import Path
 
-from lambdas.parse import parse_invoice
-from lambdas.parse.parsers.common import parse_number
+from lambdas.parse import handler, parse_invoice
+from lambdas.parse.parsers.common import parse_date, parse_number
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -25,6 +25,52 @@ class InvoiceParserTest(unittest.TestCase):
         expected = load_json(FIXTURES / "expected" / "invoice.json")
 
         self.assertEqual(parse_invoice(self.raw), expected)
+
+    def test_vendor_wins_over_higher_confidence_receiver(self) -> None:
+        raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
+
+        result = parse_invoice(raw)
+
+        self.assertEqual(result["extracted"]["vendor_name"], "Demo Seller")
+        self.assertEqual(result["warnings"], [])
+
+    def test_receiver_only_leaves_vendor_missing_and_requires_review(self) -> None:
+        raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
+        document = raw["ExpenseDocuments"][0]
+        document["SummaryFields"] = [
+            field for field in document["SummaryFields"] if field["Type"]["Text"] != "VENDOR_NAME"
+        ]
+        receiver = document["SummaryFields"][0]
+
+        for field_type, label in (("RECEIVER_NAME", "Bill To"), ("RECEIVER_ADDRESS", "Vendor")):
+            with self.subTest(field_type=field_type):
+                receiver["Type"]["Text"] = field_type
+                receiver["LabelDetection"]["Text"] = label
+
+                result = parse_invoice(raw)
+                warning_pairs = [(warning["code"], warning["field"]) for warning in result["warnings"]]
+
+                self.assertIsNone(result["extracted"]["vendor_name"])
+                self.assertEqual(warning_pairs, [("MISSING_REQUIRED_FIELD", "vendor_name")])
+                self.assertEqual(handler._result_status(result), "NEEDS_REVIEW")
+
+    def test_discarded_line_item_warnings_use_collection_path(self) -> None:
+        items = self.raw["ExpenseDocuments"][0]["LineItemGroups"][0]["LineItems"]
+        items.insert(0, {"LineItemExpenseFields": [
+            {"Type": {"Text": "PRICE"}, "ValueDetection": {"Text": "unreadable", "Confidence": 95.0}},
+        ]})
+
+        result = parse_invoice(self.raw)
+
+        self.assertEqual([item["description"] for item in result["extracted"]["items"]], ["Sua tuoi", "Banh demo"])
+        warning_details = {
+            (warning["code"], warning["field"], warning.get("source_row"))
+            for warning in result["warnings"]
+        }
+        self.assertEqual(warning_details, {
+            ("EMPTY_LINE_ITEM", "items", 1),
+            ("INVALID_LINE_ITEM_VALUE", "items", 1),
+        })
 
     def test_missing_and_low_confidence_fields_create_warnings(self) -> None:
         raw = copy.deepcopy(self.raw)
@@ -56,6 +102,38 @@ class InvoiceParserTest(unittest.TestCase):
         for raw_value, expected in cases.items():
             with self.subTest(raw_value=raw_value):
                 self.assertEqual(parse_number(raw_value), expected)
+
+    def test_date_normalization(self) -> None:
+        cases = {
+            "2025-12-31": "2025-12-31",
+            "2025/12/31": "2025-12-31",
+            "12/31/2025": "2025-12-31",
+            "31.12.2025": "2025-12-31",
+            "31/12/25": "2025-12-31",
+            "December 31, 2025": "2025-12-31",
+            "31 Dec. 2025": "2025-12-31",
+            "Ngày 05 tháng 04 năm 2025": "2025-04-05",
+            "02/29/2024": "2024-02-29",
+            "02/29/2025": None,
+            "31/04/2025": None,
+            "03/04/2025": None,
+            "03/03/2025": "2025-03-03",
+        }
+        for raw_value, expected in cases.items():
+            with self.subTest(raw_value=raw_value):
+                self.assertEqual(parse_date(raw_value), expected)
+
+    def test_invoice_date_uses_explicit_date_order(self) -> None:
+        fields = self.raw["ExpenseDocuments"][0]["SummaryFields"]
+        date_field = next(
+            field for field in fields if field["Type"]["Text"] == "INVOICE_RECEIPT_DATE"
+        )
+        date_field["ValueDetection"]["Text"] = "03/04/2025"
+        for order, expected in (("MDY", "2025-03-04"), ("DMY", "2025-04-03")):
+            with self.subTest(order=order):
+                result = parse_invoice(self.raw, date_order=order)
+                self.assertEqual(result["extracted"]["invoice_date"], expected)
+                self.assertEqual(result["warnings"], [])
 
 
 if __name__ == "__main__":

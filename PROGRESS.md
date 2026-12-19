@@ -1,7 +1,7 @@
 # THEO DÕI TIẾN ĐỘ ĐỒ ÁN
 
 > Cập nhật lần đầu: 06/11/2026
-> Tài liệu chi tiết: [`output.md`](output.md) và [`task-breakdown.md`](task-breakdown.md)
+> Tài liệu chi tiết gồm [kế hoạch tổng thể](<đọc đi mấy tk bu đà.md>) và [README.md](README.md).
 
 File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn thành một công việc phải cập nhật checklist tương ứng.
 
@@ -25,11 +25,11 @@ File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn th
 
 | Mã | Họ tên/GitHub | Vai trò             | Trạng thái hiện tại |
 | --- | --------------- | -------------------- | ----------------------- |
-| TV1 | Chưa điền    | Frontend & Auth      | Đã có mã/test local trên PR #4 và #5; chờ review, merge và kiểm thử AWS |
-| TV2 | Chưa điền    | Ingestion & Queue    | Đã có mã/test local; chờ AWS Academy và PR/merge |
-| TV3 | Chưa điền    | Core OCR / AI        | Parser đã merge; hai handler Giai đoạn 4 đã code/test local, chờ PR và AWS `dev` |
-| TV4 | Chưa điền    | Data & Orchestration | Chưa bắt đầu        |
-| TV5 | Chưa điền    | DevOps & Infra       | Chưa bắt đầu        |
+| TV1 | Chưa điền    | Frontend & Auth      | Mã đã merge vào `main` qua PR #4 và #5, chưa kiểm thử trên AWS. |
+| TV2 | Chưa điền    | Ingestion & Queue    | Mã đã merge vào `main` qua các commit `19eef25` và `4948c24`, chưa kiểm thử trên AWS. |
+| TV3 | Chưa điền    | Core OCR / AI        | Mã đã merge vào `main` qua PR #7 và #8, chưa kiểm thử trên AWS. |
+| TV4 | Chưa điền    | Data & Orchestration | Mã state machine và Lambda Notification đã merge vào `main`, chưa kiểm thử trên AWS. |
+| TV5 | Quân | DevOps & Infra | Đã triển khai bản `138cacd` lên AWS dev và xác minh cấu hình ngày 19/12. Xem [nhật ký dev](docs/tv5/DEV_HISTORY.md). |
 
 ---
 
@@ -360,17 +360,21 @@ Phụ trách chính: TV1. Hỗ trợ hạ tầng: TV5. Hỗ trợ dữ liệu: T
 
 Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của mình.
 
+Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký triển khai dev](docs/tv5/DEV_HISTORY.md).
+
+- [ ] TV4 xác nhận kết quả nghiệm thu workflow và email theo [hợp đồng TV4](docs/tv4/CONTRACT.md).
+
 - [ ] Tách IAM role theo từng Lambda/dịch vụ.
 - [ ] Không sử dụng quyền rộng không cần thiết.
 - [ ] S3 Upload, Results và Frontend đúng chính sách public/private.
 - [ ] Bật mã hóa lưu trữ.
-- [ ] Cấu hình log retention.
+- [x] Cấu hình log retention.
 - [ ] Log có `document_id` và `request_id`.
 - [ ] Log không chứa token, presigned URL, task token hoặc PII.
 - [ ] Tạo CloudWatch Dashboard.
-- [ ] Tạo alarm cho Lambda errors.
-- [ ] Tạo alarm cho SQS message chờ quá lâu.
-- [ ] Tạo alarm khi DLQ có message.
+- [x] Tạo alarm cho Lambda errors.
+- [x] Tạo alarm cho SQS message chờ quá lâu.
+- [x] Tạo alarm khi DLQ có message.
 - [ ] Tạo alarm khi Step Functions thất bại/timeout.
 - [ ] Cấu hình X-Ray nếu thuộc phạm vi đã chốt.
 - [ ] Tạo CI chạy lint, unit test, build và Terraform checks.
@@ -382,6 +386,12 @@ Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của
 ---
 
 ## 12. Giai đoạn 8 — Cả nhóm kiểm thử và demo
+
+> Kiểm thử local ngày 18/12/2026 trên nhánh `thach/system-hardening` (Windows,
+> Python 3.12): `pytest` 405 passed và 23 subtests, frontend 12 tests passed,
+> `terraform test` ở `infra/` 6 passed và ở `infra/tv2-dev/` 5 passed,
+> `terraform fmt -check` và `validate` sạch. Đây chỉ là kiểm thử local với moto
+> và mock provider; các ô dưới đây vẫn để `[ ]` cho tới khi chạy trên AWS thật.
 
 ### Luồng chính
 
@@ -474,7 +484,7 @@ Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của
 
 | Ngày | Thành viên | Task/Giai đoạn | Vấn đề               | Cần ai hỗ trợ | Trạng thái |
 | ----- | ------------ | ---------------- | ----------------------- | ---------------- | ------------ |
-| —    | —           | —               | Chưa ghi nhận blocker | —               | —           |
+| 19/12/2026 | Cả nhóm | Nghiệm thu bản mới trên dev | Hạ tầng sẵn sàng. Cần thống nhất thời điểm và chi phí 2 lượt Textract. | TV4, TV5 | Chờ nhóm chốt |
 
 ---
 

@@ -54,9 +54,10 @@ Bảng `JobCallbacks` do TV4 tạo ra (`infra/modules/tv4/dynamodb.tf`) để l�
 ```
 
 ### 3.2. Yêu cầu tính Bất biến (Idempotent) của `StartJob`:
-- Khi Step Functions retry (do lỗi mạng hoặc timeout), `StartJob` có thể được gọi lại với cùng `(document_id, attempt)`.
-- Lambda `StartJob` nên kiểm tra xem đã có job đang chạy cho document này chưa trước khi gọi lệnh `textract.start_*` mới để tránh tốn chi phí và tránh tạo 2 Textract job song song.
-- Lưu nguyên tử `job_id` và `task_token` vào bảng `JobCallbacks`.
+- `StartJob` tạo `ClientRequestToken` bằng SHA-256 từ `(user_id, document_id, document_type, attempt)` để Textract trả lại cùng `JobId` khi Step Functions retry với cùng bộ giá trị.
+- `StartJob` ghi `task_token` mới vào `JobCallbacks` khi bản ghi chưa có `callback_status = COMPLETED`. Nếu callback đã hoàn tất, `StartJob` giữ nguyên bản ghi và ném `TextractCallbackAlreadyConsumed` (không retry): task token mới không thể nhận kết quả cũ và Textract không gửi SNS lần nữa, nên Catch ghi `FAILED` ngay thay vì chờ hết 900 giây.
+- Khi Step Functions báo token cũ hết hạn hoặc không hợp lệ, Parse đọc nhất quán lại `JobCallbacks`. Nếu token đã đổi và vẫn cùng người dùng, tài liệu, loại và lượt xử lý, Parse gửi lại đúng kết quả một lần với token mới. Parse chỉ đánh dấu hoàn tất khi token còn khớp. Nếu chưa có token thay thế, Lambda có thể thử lại bất đồng bộ. Sau 900 giây chờ, workflow chuyển sang xử lý lỗi.
+- Hai bước Notification truyền `execution_id`. Lambda lưu `SENT` cùng `notification_message_id` khi SES đã nhận yêu cầu. Khi mất phản hồi và chưa biết SES đã nhận hay chưa, Lambda trả `UNKNOWN_DELIVERY` và giữ `SENDING` để tránh gửi trùng. Đối chiếu hộp thư thử khi nghiệm thu.
 
 ### 3.3. Payload Callback TV3 gửi qua `sfn.send_task_success`:
 Khi Textract hoàn tất (nhận tín hiệu qua SNS Topic $\rightarrow$ Lambda Parser):
@@ -73,6 +74,18 @@ Khi Textract hoàn tất (nhận tín hiệu qua SNS Topic $\rightarrow$ Lambda 
 }
 ```
 *Ghi chú*:
-- Nếu tài liệu bị mờ, thiếu trường quan trọng: TV3 trả `status: "NEEDS_REVIEW"` kèm danh sách mã cảnh báo trong mảng `warnings`.
+- Nếu tài liệu bị mờ, thiếu trường quan trọng: TV3 trả `status: "NEEDS_REVIEW"` kèm mảng `warnings`. Mỗi cảnh báo có `code`, `field`, `message` và có thể có `raw_value` hoặc `candidates`.
+- Thông báo `severity=INFO` cho biết parser đã xử lý được vấn đề. Trạng thái `SUCCEEDED` vẫn có thể chứa thông báo này. Step Functions lưu `warnings` cho cả hai trạng thái và dùng mảng rỗng cho callback thành công cũ thiếu trường này.
+- API lưu bản người dùng xác nhận riêng trong `confirmed`. Trạng thái và dữ liệu OCR ban đầu được giữ nguyên.
 - Trường `extracted`: TV4 hỗ trợ cả kiểu `dict` lẫn chuỗi `JSON string` (tự động `json.loads`).
 - Nếu Textract lỗi: TV3 có thể gọi `sfn.send_task_failure(taskToken=..., error=..., cause=...)` hoặc gọi `sfn.send_task_success` kèm `status: "FAILED"`. Cả hai nhánh đều được State Machine bắt và xử lý an toàn.
+
+## Nhánh hóa đơn tiếng Việt
+
+Khi bật [Lambda container](../../lambdas/vi_ocr/README.md), Step Functions
+gọi `InspectInvoice` với `document` và `execution_id`. Kết quả
+`{"route":"TEXTRACT"}` chuyển cho StartJob. Các nhánh `PDF_TEXT`,
+`VIETOCR` và `PDF_TEXT+VIETOCR` trả kết quả chuẩn hóa trực tiếp vào
+`$.ocr_result` rồi đi tới `EvaluateExtractionResult`. Chỉ nhánh Textract
+dùng bảng JobCallbacks. PDF chỉ có lớp chữ dùng 0 làm giá trị nội bộ cho
+trường số confidence, kèm cảnh báo `PDF_TEXT_UNSCORED`.

@@ -1,7 +1,7 @@
 # TV1 frontend
 
 Static, dependency-free browser application for the TV1 user journey:
-login → upload → processing → invoice/transcript result. It can run in mock mode
+login → upload → processing → invoice/transcript result → review and confirmation. It can run in mock mode
 from the repo fixtures or against the companion `feature/tv1-document-api` PR.
 
 ## Local mock demo
@@ -19,6 +19,14 @@ Open <http://localhost:5173/> and choose **Đăng nhập**. Mock documents live 
 the browser session and finish processing after a short delay. The result
 fixtures are copied from `tests/fixtures/expected/` during build. A mock build
 must not be deployed as the real application.
+
+Choose **Xem bản gốc** to open the upload in a separate tab. In mock mode the
+file URL lasts until the page reloads and the extracted values come from a
+fixture. Use **Kiểm tra và xác nhận** for either automatic outcome. You can select
+an ambiguous date, edit fields or rows, then choose **Lưu và xác nhận**. The
+latest confirmation appears above the original OCR and its automatic status.
+The real API enforces ownership, validation and version checks as described in
+the [API contract](../docs/tv1/API.md#review-and-confirmation).
 
 ## Real AWS configuration
 
@@ -49,7 +57,7 @@ the file directly to the signed S3 URL with the API's returned headers, without
 sending its token to S3. File size and extension are checked before API calls;
 TV2 validates actual file content and size in the pipeline. Polling stops when
 the document reaches `SUCCEEDED`, `NEEDS_REVIEW`, `FAILED` or `REJECTED`, or
-after six minutes until the user refreshes.
+after twenty minutes until the user refreshes.
 
 ## Deployment after reviewed Terraform apply
 
