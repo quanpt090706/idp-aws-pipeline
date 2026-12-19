@@ -26,6 +26,30 @@ class InvoiceParserTest(unittest.TestCase):
 
         self.assertEqual(parse_invoice(self.raw), expected)
 
+    def test_textract_hyphenated_day_and_pounds_keep_total_validation(self) -> None:
+        for total, currency in (("£225.00", {}), ("225.00", {"Currency": {"Code": "GBP"}})):
+            with self.subTest(total=total):
+                fields = [
+                    ("VENDOR_NAME", "Acme Inc."),
+                    ("INVOICE_RECEIPT_ID", "ENV10"),
+                    ("INVOICE_RECEIPT_DATE", "08-Mar-2013"),
+                    ("SUBTOTAL", "200.00"),
+                    ("TAX", "20.00"),
+                ]
+                raw = {"ExpenseDocuments": [{"SummaryFields": [
+                    {"Type": {"Text": kind}, "ValueDetection": {"Text": value, "Confidence": 99}}
+                    for kind, value in fields
+                ] + [{"Type": {"Text": "TOTAL"},
+                      "ValueDetection": {"Text": total, "Confidence": 99}, **currency}]}]}
+
+                result = parse_invoice(raw)
+                self.assertEqual(result["extracted"]["invoice_date"], "2013-03-08")
+                self.assertEqual(result["extracted"]["currency"], "GBP")
+                self.assertEqual(result["extracted"]["total_amount"], 225)
+                self.assertEqual(result["extracted"]["invoice_number"], "ENV10")
+                self.assertEqual(result["extracted"]["vendor_name"], "Acme Inc.")
+                self.assertEqual([warning["code"] for warning in result["warnings"]], ["TOTAL_MISMATCH"])
+
     def test_vendor_wins_over_higher_confidence_receiver(self) -> None:
         raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
 

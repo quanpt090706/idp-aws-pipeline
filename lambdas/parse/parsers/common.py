@@ -71,6 +71,8 @@ def date_candidates(
     )
     month_first = re.fullmatch(r"([a-z]+)\.? ([0-9]{1,2})(?:st|nd|rd|th)?,? ([0-9]{4})", text)
     day_first = re.fullmatch(r"([0-9]{1,2})(?:st|nd|rd|th)? ([a-z]+)\.?,? ([0-9]{4})", text)
+    if not day_first:
+        day_first = re.fullmatch(r"([0-9]{1,2})-([a-z]+)-([0-9]{4})", text)
     numeric = re.fullmatch(r"([0-9]{1,2})([-/.])([0-9]{1,2})\2([0-9]{4}|[0-9]{2})", text)
 
     if year_first:
@@ -164,6 +166,8 @@ def detect_currency(*values: str | None) -> str | None:
         return "USD"
     if "€" in combined or re.search(r"\bEUR\b", upper):
         return "EUR"
+    if "£" in combined or re.search(r"\bGBP\b", upper):
+        return "GBP"
     return None
 
 
