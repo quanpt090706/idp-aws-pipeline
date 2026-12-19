@@ -477,8 +477,15 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
                 }
             )
         except ClientError as err:
-            err_code = err.response["Error"]["Code"]
-            err_msg = err.response["Error"]["Message"]
+            err_code = err.response.get("Error", {}).get("Code", "Unknown")
+            err_msg = err.response.get("Error", {}).get("Message", "")
+            # Xét 5xx trước: 503 kèm mã Throttling vẫn chưa chắc SES chưa nhận mail.
+            http_status = err.response.get("ResponseMetadata", {}).get("HTTPStatusCode") or 0
+            if table is not None and (err_code in AMBIGUOUS_SES_ERRORS or http_status >= 500):
+                # Giữ nguyên SENDING: lần replay sẽ trả UNKNOWN_DELIVERY thay vì gửi trùng.
+                print(f"[WARN] SES lỗi phía máy chủ ({err_code}), không rõ mail đã đi chưa: doc_id={document_id}")
+                return {"status": "UNKNOWN_DELIVERY", "document_id": document_id, "error_code": err_code}
+
             if table is not None and err_code in RETRYABLE_SES_ERRORS:
                 if not _release_claim(table, key, execution_id, owner):
                     # Claim còn nguyên thì lần thử lại sẽ bị bỏ qua: báo rõ thay vì retry vô ích.
@@ -486,12 +493,6 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
                     return {"status": "FAILED_TO_SEND", "error_code": err_code,
                             "error_message": err_msg, "claim_released": False}
                 raise NotificationRetryableError(f"{err_code}: {err_msg}") from err
-
-            http_status = err.response.get("ResponseMetadata", {}).get("HTTPStatusCode") or 0
-            if table is not None and (err_code in AMBIGUOUS_SES_ERRORS or http_status >= 500):
-                # Giữ nguyên SENDING: lần replay sẽ trả UNKNOWN_DELIVERY thay vì gửi trùng.
-                print(f"[WARN] SES lỗi phía máy chủ ({err_code}), không rõ mail đã đi chưa: doc_id={document_id}")
-                return {"status": "UNKNOWN_DELIVERY", "document_id": document_id, "error_code": err_code}
 
             print(f"[WARN] Lỗi khi gọi Amazon SES ({err_code}): {err_msg}. Nuốt lỗi bảo vệ pipeline.")
             if table is not None:

@@ -132,6 +132,7 @@ def inspect_document(lines: Iterable[str]) -> Inspection:
     folded = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
     headings = set()
     for line in folded.splitlines():
+        line = line.strip().removesuffix(":")
         trailing = re.search(r"\s*\(([^()]*)\)\s*$", line)
         # "Hóa đơn số 1 (Invoice No. A1)": phần trong ngoặc là tiêu đề trọn vẹn thì tính kèm,
         # nhưng chỉ khi phần trước ngoặc cũng là tiêu đề (tránh "Xem chi tiết (invoice)").

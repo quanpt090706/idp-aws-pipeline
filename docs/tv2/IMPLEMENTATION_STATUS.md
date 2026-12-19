@@ -44,8 +44,8 @@ Test Moto dùng dữ liệu giả/magic bytes; cần mẫu PDF/JPG/PNG ẩn danh
 ## Kiểm thử thật trên AWS ngày 19/12/2026
 
 Stack `idp-dev` của nhóm ở ap-southeast-1. Chỉ cập nhật Lambda `idp-dev-validate` (code từ commit `e9a3dcb`,
-pypdf đóng gói kèm, bộ nhớ 128 → 256 MB) bằng `aws lambda update-function-code`; không chạy Terraform vì state
-nằm trên máy người triển khai. Bản cũ được tải về trước khi cập nhật để khôi phục nếu cần.
+pypdf đóng gói kèm) bằng `aws lambda update-function-code`, rồi tăng bộ nhớ 128 → 256 MB bằng
+`aws lambda update-function-configuration`. Không chạy Terraform vì state nằm trên máy người triển khai. Bản cũ được tải về trước khi cập nhật để khôi phục nếu cần.
 
 Chỉ chạy các ca bị từ chối để không gọi Textract. Mỗi ca tạo bản ghi `UPLOAD_PENDING`, upload lên bucket thật,
 đọc trạng thái trong DynamoDB và kiểm tra không có execution Step Functions; xong thì xóa object và bản ghi.
@@ -63,10 +63,12 @@ Chỉ chạy các ca bị từ chối để không gọi Textract. Mỗi ca tạ
 
 8/8 đạt, không ca nào tạo execution. Sau lượt chạy: `validate-failures`, `ingestion-dlq` và `processing-queue`
 đều 0 message; log validate trong 15 phút không có ERROR, Traceback hay timeout. Bộ nhớ dùng tối đa 147–148 MB ở
-hai lần chạy đầu (khởi động lạnh có nạp pypdf), 97 MB ở các lần sau, nên mức 128 MB cũ không đủ cho bước kiểm tra PDF.
+hai lượt gọi, 97 MB ở sáu lượt còn lại. Hai lượt cao khớp với số ca có nạp pypdf (corrupt, encrypted), chưa đối chiếu
+từng request. Mức 128 MB cũ thấp hơn số đo này.
 
 Chưa chạy trên AWS: file hợp lệ đi tiếp vào Textract (tốn phí), retry/DLQ bằng fault injection, sự kiện S3 trùng.
-Các ca này đã có test tích hợp với Moto trong `tests/integration/test_ingestion_resilience.py`.
+Sự kiện trùng, retry và DLQ có test Moto trong `tests/integration/test_ingestion_resilience.py`; test này dùng state
+machine chỉ có state `Pass` nên chỉ chứng minh tới bước khởi động workflow.
 
 ## Trạng thái từng bước
 
@@ -94,7 +96,8 @@ Các ca này đã có test tích hợp với Moto trong `tests/integration/test_
 - [ ] Academy session, account/region và role permissions/trust được xác minh.
 - [ ] S3 notification tự gọi Validate và event source mapping tự tiêu thụ SQS.
 - [ ] PDF, JPG/JPEG, PNG cho cả INVOICE/TRANSCRIPT → một Standard execution.
-- [ ] Sai đuôi, 0 byte, >10 MiB, sai magic bytes → REJECTED đúng reason và không execution.
+- [x] Sai đuôi, 0 byte, >10 MiB, sai magic bytes, PDF hỏng/có mật khẩu, khai sai Content-Type → REJECTED đúng reason
+  và không execution (19/12/2026, bảng ở trên).
 - [ ] Unicode/khoảng trắng/dấu + trong key; event S3/SQS lặp và gọi gần đồng thời.
 - [ ] Race SQS trước QUEUED, message lỗi trong batch chỉ retry chính nó.
 - [ ] Validate thiếu record/IAM/object lỗi → validate-failures đúng envelope.

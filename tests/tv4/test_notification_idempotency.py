@@ -343,7 +343,7 @@ def _wrap_table(monkeypatch, wrapper):
 
 
 @pytest.mark.parametrize("code,http_status", [("InternalFailure", 500), ("ServiceUnavailable", 503),
-                                              ("SomethingNew", 502)])
+                                              ("SomethingNew", 502), ("Throttling", 503)])
 def test_ses_server_error_keeps_claim_and_never_resends(aws, event, code, http_status):
     """SES lỗi 5xx có thể đã nhận mail: giữ claim, báo UNKNOWN_DELIVERY, lần replay không gửi lại."""
     table, messages = aws
@@ -413,3 +413,13 @@ def test_unreadable_existing_claim_is_retried_not_skipped(aws, event, monkeypatc
     with pytest.raises(handler.NotificationRetryableError):
         handler.lambda_handler(event)
     assert messages == []
+
+
+def test_ses_server_error_without_message_is_still_unknown_delivery(aws, event, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    def broken(**kwargs):
+        raise ClientError({"Error": {"Code": "503"}, "ResponseMetadata": {"HTTPStatusCode": 503}}, "SendEmail")
+
+    monkeypatch.setattr(handler.ses_client, "send_email", broken)
+    assert handler.lambda_handler(event)["status"] == "UNKNOWN_DELIVERY"

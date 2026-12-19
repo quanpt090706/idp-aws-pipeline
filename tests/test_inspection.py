@@ -58,6 +58,8 @@ from lambdas.vi_ocr.handler import read_invoice
     (["Hóa đơn số 000123 (Invoice No. A123)"], "MIXED", "INVOICE"),
     (["Bảng điểm học kỳ 1 (Academic Transcript)"], "MIXED", "TRANSCRIPT"),
     (["Xem chi tiết (Invoice)"], "UNKNOWN", "UNKNOWN"),
+    (["Sales Invoice (Original):"], "en", "INVOICE"),
+    (["Invoice No. A123 :"], "en", "INVOICE"),
     (["Receipt", "Transcript"], "en", "MIXED"),
     (["Total", "123.00"], "UNKNOWN", "UNKNOWN"),
     ([], "UNKNOWN", "UNKNOWN"),
