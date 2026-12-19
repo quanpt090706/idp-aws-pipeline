@@ -165,3 +165,86 @@ def test_lambda_traceback_does_not_expose_sdk_error_message(monkeypatch, capsys)
         pytest.fail("The invocation must fail so async retry stays active")
     assert "private-customer" not in rendered
     assert "private-customer" not in capsys.readouterr().out
+
+
+def _encrypted_pdf(user_password: str, owner_password: str) -> bytes:
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    writer.append(PdfReader(io.BytesIO(PDF_BYTES)))
+    writer.encrypt(user_password=user_password, owner_password=owner_password)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("body,reason", [
+    (_encrypted_pdf("secret", "owner"), "PDF_ENCRYPTED"),       # cần mật khẩu để mở
+    (_encrypted_pdf("", "owner"), "PDF_ENCRYPTED"),             # chỉ có mật khẩu chủ sở hữu
+    (PDF_BYTES[: len(PDF_BYTES) // 2], "PDF_CORRUPT"),         # bị cắt cụt khi upload
+    (b"%PDF-1.7\n%only a header\n", "PDF_CORRUPT"),            # đúng magic bytes nhưng không có nội dung
+])
+def test_unreadable_pdf_is_rejected_before_queueing(aws_case, body, reason):
+    deps, table = aws_case
+    obj = upload(aws_case, body=body)
+    assert handler.process_object(obj, deps, "r1") == "REJECTED"
+    assert document(table)["reject_reason"] == reason
+    assert "Messages" not in deps.sqs.receive_message(QueueUrl=deps.settings.queue_url)
+
+
+@pytest.mark.parametrize("name,body,declared", [
+    ("a.pdf", PDF_BYTES, "image/png"),                  # file thật là PDF nhưng khai là ảnh
+    ("a.png", PNG_BYTES, "application/pdf"),
+    ("a.pdf", PDF_BYTES, "binary/octet-stream"),        # upload trực tiếp quên Content-Type
+])
+def test_declared_content_type_must_match_extension(aws_case, name, body, declared):
+    deps, table = aws_case
+    obj = upload(aws_case, file_name=name, body=body, content_type=declared)
+    assert handler.process_object(obj, deps, "r1") == "REJECTED"
+    assert document(table)["reject_reason"] == "CONTENT_TYPE_MISMATCH"
+    assert "Messages" not in deps.sqs.receive_message(QueueUrl=deps.settings.queue_url)
+
+
+@pytest.mark.parametrize("declared", ["Application/PDF", "application/pdf; charset=binary"])
+def test_content_type_variants_are_rejected_like_the_ocr_lambda_would(aws_case, declared):
+    """Lambda OCR so khớp nguyên văn; biến thể phải bị chặn ở Validate, không phải FAILED muộn."""
+    deps, table = aws_case
+    obj = upload(aws_case, content_type=declared)
+    assert handler.process_object(obj, deps, "r1") == "REJECTED"
+    assert document(table)["reject_reason"] == "CONTENT_TYPE_MISMATCH"
+
+
+def test_stale_oversize_event_does_not_reject_replacement(aws_case):
+    """Event cũ của file quá lớn đến sau khi object đã được thay bằng file hợp lệ."""
+    deps, table = aws_case
+    deps.settings = replace(deps.settings, max_file_size_bytes=len(PDF_BYTES) + 10)
+    stale = upload(aws_case, body=PDF_BYTES + b"\n%" + b"x" * 100)
+    deps.s3.put_object(Bucket=stale.bucket, Key=stale.key, Body=PDF_BYTES, ContentType="application/pdf")
+    with pytest.raises(RuntimeError):
+        handler.process_object(stale, deps, "stale")
+    assert document(table)["status"] == "UPLOAD_PENDING"
+
+
+def test_unsupported_extension_needs_no_s3_read(aws_case, monkeypatch):
+    deps, table = aws_case
+    obj = upload(aws_case, file_name="a.exe", body=b"MZ")
+    monkeypatch.setattr(deps.s3, "head_object", lambda **_: pytest.fail("HEAD không cần thiết"))
+    assert handler.process_object(obj, deps, "r1") == "REJECTED"
+    assert document(table)["reject_reason"] == "UNSUPPORTED_EXTENSION"
+
+
+def test_image_reads_only_header_bytes(aws_case, monkeypatch):
+    deps, _ = aws_case
+    obj = upload(aws_case, file_name="a.png", body=PNG_BYTES)
+    calls = []
+    original = deps.s3.get_object
+
+    def spy(**kwargs):
+        calls.append(kwargs.get("Range"))
+        return original(**kwargs)
+
+    monkeypatch.setattr(deps.s3, "get_object", spy)
+    assert handler.process_object(obj, deps, "r1") == "QUEUED"
+    assert calls == ["bytes=0-15"]

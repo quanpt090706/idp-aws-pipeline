@@ -1,7 +1,9 @@
 """Lambda Validate (TV2). Trigger: S3 ObjectCreated trên bucket Upload.
 
 Luồng cho mỗi object:
-  parse key -> đọc record Documents -> (trùng? bỏ qua) -> kiểm tra file
+  parse key -> đọc record Documents -> (trùng? bỏ qua)
+     -> kiểm tra file: đuôi -> HEAD (object còn khớp event?) -> dung lượng -> Content-Type
+        -> magic bytes -> PDF mở được, không mật khẩu
      -> không hợp lệ: REJECTED (+ lý do)
       -> hợp lệ: gửi SQS rồi mới QUEUED; Starter retry nếu SQS đến trước khi thấy QUEUED
 """
@@ -53,21 +55,47 @@ def get_dependencies() -> Dependencies:
     return _deps
 
 
-def fetch_header(s3, bucket: str, key: str, size: int, etag: str) -> bytes:
-    """Đối chiếu event với object hiện tại; không đọc toàn bộ file."""
+def head_current(s3, bucket: str, key: str, size: int, etag: str) -> dict:
+    """Đối chiếu event với object hiện tại trước mọi quyết định ghi DynamoDB.
+
+    Event cũ (object đã bị thay) không được ghi REJECTED/QUEUED thay cho object mới.
+    """
     if not etag:
         raise ValueError("S3 event thiếu eTag")
     meta = s3.head_object(Bucket=bucket, Key=key)
     if meta["ContentLength"] != size or meta["ETag"].strip('"') != etag:
         raise RuntimeError("Object đã thay đổi so với S3 event; kiểm tra ghi đè/key")
-    resp = s3.get_object(
-        Bucket=bucket, Key=key, Range=f"bytes=0-{rules.HEADER_BYTES - 1}", IfMatch=etag
-    )
+    return meta
+
+
+def read_object(s3, bucket: str, key: str, etag: str, length: int = 0) -> bytes:
+    """Đọc `length` byte đầu (0 = cả file, đã giới hạn bởi max_file_size_bytes), khóa theo ETag."""
+    extra = {"Range": f"bytes=0-{length - 1}"} if length else {}
+    resp = s3.get_object(Bucket=bucket, Key=key, IfMatch=etag, **extra)
     body = resp["Body"]
     try:
         return body.read()
     finally:
         body.close()
+
+
+def check_file(obj: S3Object, file_name: str, s3, max_size: int) -> rules.ValidationResult:
+    """Các bước rẻ trước, đọc S3 sau; PDF được mở thử để chặn file hỏng/có mật khẩu."""
+    result = rules.validate_basic(file_name, obj.size, max_size)
+    if not result.ok and result.reason == rules.UNSUPPORTED_EXTENSION:
+        return result  # đuôi file nằm trong key, không phụ thuộc nội dung object
+    meta = head_current(s3, obj.bucket, obj.key, obj.size, obj.etag)
+    if not result.ok:
+        return result
+    result = rules.validate_declared_type(file_name, meta.get("ContentType"))
+    if not result.ok:
+        return result
+    is_pdf = rules.content_type_for(file_name) == "application/pdf"
+    data = read_object(s3, obj.bucket, obj.key, obj.etag, 0 if is_pdf else rules.HEADER_BYTES)
+    result = rules.validate_content(file_name, data[:rules.HEADER_BYTES])
+    if result.ok and is_pdf:
+        result = rules.validate_pdf_structure(data)
+    return result
 
 
 def process_object(obj: S3Object, deps: Dependencies, request_id: str) -> str:
@@ -106,10 +134,7 @@ def process_object(obj: S3Object, deps: Dependencies, request_id: str) -> str:
     # 4) Kiểm tra file
     result = rules.validate_document_type(doc.get("document_type"))
     if result.ok:
-        result = rules.validate_basic(parsed.file_name, obj.size, cfg.max_file_size_bytes)
-    if result.ok:  # HEAD + ranged GET chỉ khi các bước rẻ đã qua
-        header = fetch_header(deps.s3, obj.bucket, obj.key, obj.size, obj.etag)
-        result = rules.validate_content(parsed.file_name, header)
+        result = check_file(obj, parsed.file_name, deps.s3, cfg.max_file_size_bytes)
 
     now = messages.utc_now_iso()
     if not result.ok:

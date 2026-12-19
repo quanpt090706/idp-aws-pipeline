@@ -1,6 +1,10 @@
 import { ApiError } from "./api.js";
 
 const KEY = "idp-tv1-mock-documents";
+const SAMPLE_ORIGINAL = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 180">
+  <rect width="360" height="180" fill="#f3f6f1"/>
+  <text x="180" y="95" text-anchor="middle" font-size="18" fill="#225e47">Tệp gốc minh họa</text>
+</svg>`;
 
 export class MockApi {
   constructor(storage, fetchImpl = globalThis.fetch.bind(globalThis)) {
@@ -49,8 +53,10 @@ export class MockApi {
 
   async original(id) {
     const url = this.files.get(id);
-    if (!url) throw new Error("Bản demo chỉ giữ tệp gốc đến khi tải lại trang.");
-    return { url };
+    if (url) return { url };
+    if (!this.read().some(doc => doc.document_id === id)) throw new ApiError("NOT_FOUND", 404);
+    this.sampleOriginalUrl ??= URL.createObjectURL(new Blob([SAMPLE_ORIGINAL], { type: "image/svg+xml" }));
+    return { url: this.sampleOriginalUrl };
   }
 
   async confirm(id, version, confirmed) {
@@ -68,15 +74,16 @@ export class MockApi {
     return { document };
   }
 
-  async detail(id) {
+  async detail(id, signal) {
     const documents = this.read();
     const document = documents.find(doc => doc.document_id === id);
-    if (!document) throw new Error("Không tìm thấy tài liệu.");
+    if (!document) throw new ApiError("NOT_FOUND", 404);
     if (document.status === "PROCESSING" && Date.now() >= document.ready_at) {
       const fixture = document.document_type === "INVOICE" ? "invoice" : "transcript";
-      const response = await this.fetch(`/mock/${fixture}.json`);
-      if (!response.ok) throw new Error("Không tải được dữ liệu mẫu.");
+      const response = await this.fetch(`/mock/${fixture}.json`, { signal });
+      if (!response.ok) throw new ApiError("API_ERROR", response.status);
       const result = await response.json();
+      signal?.throwIfAborted();
       Object.assign(document, result, {
         status: result.warnings?.some(w => w.severity !== "INFO") || result.confidence < 80
           ? "NEEDS_REVIEW" : "SUCCEEDED",

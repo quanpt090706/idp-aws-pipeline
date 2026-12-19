@@ -133,6 +133,8 @@ def _normalise_json(value, expected_type, fallback):
     if isinstance(value, str):
         try:
             value = json.loads(value)
+            if isinstance(value, str):
+                value = json.loads(value)
         except ValueError:
             return fallback
     return value if isinstance(value, expected_type) else fallback

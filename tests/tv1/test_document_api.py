@@ -210,15 +210,19 @@ def test_detail_ownership_and_result_serialization(aws):
     )
 
 
-def test_detail_normalises_tv4_json_strings_without_expanding_list(aws):
+@pytest.mark.parametrize("double_encoded", [False, True])
+def test_detail_normalises_tv4_json_strings_without_expanding_list(aws, double_encoded):
     doc_id = create()[1]["document"]["document_id"]
+    extracted = json.dumps({"vendor_name": "Demo"})
+    if double_encoded:
+        extracted = json.dumps(extracted)
     aws.update_item(
         Key={"PK": "USER#user-1", "SK": f"DOC#{doc_id}"},
         UpdateExpression="SET #s=:s, extracted=:e, warnings=:w",
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={
             ":s": "NEEDS_REVIEW",
-            ":e": json.dumps({"vendor_name": "Demo"}),
+            ":e": extracted,
             ":w": json.dumps([{"code": "LOW_CONFIDENCE", "message": "Kiểm tra tổng tiền"}]),
         },
     )

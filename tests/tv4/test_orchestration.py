@@ -823,6 +823,7 @@ def test_textract_throttling_retry_matches_lambda_error_names():
         "ProvisionedThroughputExceededException",
         "LimitExceededException",
         "InternalServerError",
+        "RequestLimitExceeded",  # JobCallbacks (DynamoDB) sau khi Textract đã nhận job
     }
     for name in ("WaitForTextractInvoiceAnalysis", "WaitForTextractTranscriptAnalysis"):
         retries = states[name]["Retry"]
@@ -845,4 +846,15 @@ def test_textract_throttling_names_match_boto3_exception_classes():
     )
     for name in ("ThrottlingException", "ProvisionedThroughputExceededException",
                  "LimitExceededException", "InternalServerError"):
+        assert getattr(client.exceptions, name).__name__ == name
+
+
+def test_job_callbacks_throttling_name_matches_dynamodb_exception_class():
+    import boto3
+
+    client = boto3.client(
+        "dynamodb", region_name="us-east-1",
+        aws_access_key_id="testing", aws_secret_access_key="testing",
+    )
+    for name in ("RequestLimitExceeded", "ProvisionedThroughputExceededException", "InternalServerError"):
         assert getattr(client.exceptions, name).__name__ == name

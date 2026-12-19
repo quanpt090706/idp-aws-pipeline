@@ -4,7 +4,7 @@ import { webcrypto } from "node:crypto";
 import { configFromEnv } from "../scripts/config.mjs";
 import { ApiError, DocumentApi } from "../src/api.js";
 import { completeLogin, idToken, loginUrl, logoutUrl } from "../src/auth.js";
-import { documentMessage, validateFile, warningText } from "../src/format.js";
+import { documentMessage, safePreviewUrl, validateFile, warningText } from "../src/format.js";
 import { MockApi } from "../src/mock.js";
 
 function storage() {
@@ -41,6 +41,25 @@ test("browser rejects empty, oversized and misleading files before API call", ()
     "Nội dung tệp không khớp định dạng đã chọn.");
   assert.equal(warningText("LOW_CONFIDENCE"), "LOW_CONFIDENCE");
   assert.equal(warningText({ code: "LOW_CONFIDENCE", message: "Kiểm tra tổng tiền" }), "Kiểm tra tổng tiền");
+});
+
+test("live preview accepts only HTTPS URLs under amazonaws.com", () => {
+  const signedUrl = "https://bucket.s3.ap-southeast-1.amazonaws.com/invoice.pdf?X-Amz-Signature=abc";
+  assert.equal(safePreviewUrl(signedUrl, "live"), signedUrl);
+  for (const url of [
+    "http://bucket.s3.ap-southeast-1.amazonaws.com/invoice.pdf", "javascript:void(0)", "data:text/html,<p>demo</p>",
+    "https://evil.example.com", "https://amazonaws.com.evil.com", "https://amazonaws.com",
+    "https://bucket.s3.ap-southeast-1.amazonaws.com@evil.example.com", "//bucket.s3.amazonaws.com/invoice.pdf", null,
+  ]) assert.equal(safePreviewUrl(url, "live"), null);
+});
+
+test("only mock preview accepts blob URLs and image or PDF data URLs", () => {
+  for (const url of ["blob:https://site.example.test/preview", "data:image/png;base64,AA==", "data:application/pdf;base64,AA=="]) {
+    assert.equal(safePreviewUrl(url, "mock"), url);
+    assert.equal(safePreviewUrl(url, "live"), null);
+  }
+  assert.equal(safePreviewUrl("data:text/html,<p>demo</p>", "mock"), null);
+  assert.equal(safePreviewUrl("data:application/pdf-other,example", "mock"), null);
 });
 
 test("API sends JWT only to API and uses returned signed headers for S3", async () => {

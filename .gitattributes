@@ -1,0 +1,2 @@
+# sha256sum -c trong Docker build không đọc được file có CRLF.
+*.sha256 text eol=lf

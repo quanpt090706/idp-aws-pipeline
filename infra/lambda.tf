@@ -91,7 +91,9 @@ resource "aws_lambda_function" "validate" {
   runtime          = "python3.12"
   role             = local.lambda_role_arn
   timeout          = 30
-  layers           = [aws_lambda_layer_version.aws_sdk.arn]
+  # Đọc PDF tới 10 MiB vào bộ nhớ để pypdf kiểm tra mật khẩu/hỏng (giống module tv2).
+  memory_size = 256
+  layers      = [aws_lambda_layer_version.aws_sdk.arn]
 
   logging_config {
     log_format = "Text"

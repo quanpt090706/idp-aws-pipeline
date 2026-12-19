@@ -181,8 +181,8 @@ khác 0 và tối đa 10 MiB. Chỉ khi đúng dev lab và preflight xanh:
 .\.venv\Scripts\python.exe scripts\tv2_smoke.py --config build\tv2\aws-dev.json --samples tests\samples --profile academy-lab --confirm-dev-write
 ```
 
-Script tạo record/document_id mới và upload 7 ca: PDF/JPG/PNG hợp lệ, sai đuôi, rỗng,
-sai chữ ký, quá lớn. Nó kiểm tra status/reject_reason của DDB và đúng 11 trường input workflow theo kiểu/giá trị;
+Script tạo record/document_id mới và upload 9 ca: PDF/JPG/PNG hợp lệ, sai đuôi, rỗng,
+sai chữ ký, quá lớn, PDF hỏng và Content-Type khai sai. Mỗi ca upload kèm Content-Type như URL ký của TV1. Nó kiểm tra status/reject_reason của DDB và đúng 11 trường input workflow theo kiểu/giá trị;
 ETag kỳ vọng lấy từ response upload S3, không tự suy ra MD5. Input thiếu/thừa trường hoặc sai dữ liệu đều không đạt;
 report chỉ lưu tên trường không khớp, không chép nguyên input vào log. Ca REJECTED phải không có execution.
 `input_mismatch_fields` dùng `$` cho JSON lỗi/không phải object, `$extra` cho trường dư;

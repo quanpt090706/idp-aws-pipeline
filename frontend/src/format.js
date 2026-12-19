@@ -15,6 +15,9 @@ const REJECT_LABELS = {
   FILE_EMPTY: "Tệp không có dữ liệu.",
   FILE_TOO_LARGE: "Tệp vượt quá 10 MiB.",
   CONTENT_MISMATCH: "Nội dung tệp không khớp định dạng đã chọn.",
+  PDF_ENCRYPTED: "Tệp PDF có mật khẩu. Hãy gỡ mật khẩu rồi tải lên lại.",
+  PDF_CORRUPT: "Tệp PDF bị hỏng hoặc không đọc được.",
+  CONTENT_TYPE_MISMATCH: "Loại tệp khai báo không khớp với nội dung tệp.",
   INVALID_DOCUMENT_TYPE: "Loại tài liệu không hợp lệ.",
 };
 
@@ -24,6 +27,46 @@ const CONTENT_TYPES = {
   jpeg: "image/jpeg",
   png: "image/png",
 };
+
+const WAITING_STAGES = {
+  UPLOAD_PENDING: "Đang chờ tải tệp lên",
+  QUEUED: "Đã vào hàng chờ xử lý",
+  PROCESSING: "Đang nhận dạng nội dung (OCR)",
+};
+
+export function waitingStage(status) {
+  return WAITING_STAGES[status] || "";
+}
+
+export function elapsedText(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `Đã chờ ${Math.floor(seconds / 60)} phút ${seconds % 60} giây`;
+}
+
+export function nextPollDelay(previous = 0) {
+  return Math.min(15000, Math.max(3000, previous * 1.5));
+}
+
+export function previewKind(fileName) {
+  if (/\.pdf$/i.test(fileName)) return "pdf";
+  if (/\.(?:jpe?g|png)$/i.test(fileName)) return "image";
+  return null;
+}
+
+export function safePreviewUrl(url, mode) {
+  if (typeof url !== "string") return null;
+  let parsed;
+  try { parsed = new URL(url); }
+  catch { return null; }
+  if (mode === "live" && parsed.protocol === "https:" && parsed.hostname.endsWith(".amazonaws.com")) {
+    return parsed.href;
+  }
+  if (mode === "mock") {
+    if (parsed.protocol === "blob:" && parsed.pathname) return parsed.href;
+    if (/^data:(?:image\/[a-z0-9.+-]+|application\/pdf)[;,]/i.test(parsed.href)) return parsed.href;
+  }
+  return null;
+}
 
 export function validateFile(file) {
   if (!file) throw new Error("Hãy chọn một tệp.");
@@ -50,7 +93,7 @@ export function documentMessage(doc) {
 
 export function formatNumber(value) {
   if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "number") return new Intl.NumberFormat("vi-VN").format(value);
+  if (typeof value === "number") return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 6 }).format(value);
   return String(value);
 }
 

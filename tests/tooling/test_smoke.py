@@ -39,12 +39,13 @@ def environment(tmp_path, monkeypatch):
     reasons = {
         "unsupported.exe": "UNSUPPORTED_EXTENSION", "empty.pdf": "FILE_EMPTY",
         "mismatch.pdf": "CONTENT_MISMATCH", "oversize.pdf": "FILE_TOO_LARGE",
+        "corrupt.pdf": "PDF_CORRUPT", "declared.pdf": "CONTENT_TYPE_MISMATCH",
     }
 
     def put_item(Item, **kwargs):
         documents[Item["SK"]] = dict(Item)
 
-    def put_object(Bucket, Key, Body):
+    def put_object(Bucket, Key, Body, ContentType):
         doc = next(item for item in documents.values() if item["s3_key"] == Key)
         reason = reasons.get(doc["file_name"])
         doc["status"] = "REJECTED" if reason else "QUEUED"
@@ -94,12 +95,12 @@ def run_and_report(env, timeout=1):
     return passed, report
 
 
-def test_matching_input_uses_server_etag_and_accepts_all_seven_cases(environment):
+def test_matching_input_uses_server_etag_and_accepts_all_nine_cases(environment):
     passed, report = run_and_report(environment)
     assert passed
-    assert len(report["cases"]) == 7
+    assert len(report["cases"]) == 9
     assert all(case["passed"] for case in report["cases"])
-    assert environment.s3.put_object.call_count == 7
+    assert environment.s3.put_object.call_count == 9
 
 
 @pytest.mark.parametrize("field,bad_value", [
@@ -206,7 +207,7 @@ def test_normal_run_observes_full_bounded_window(environment):
     assert passed
     assert environment.clock.now == 5
     assert environment.clock.sleeps == [2, 2, 1]
-    assert environment.sfn.describe_execution.call_count == 7 * 4
+    assert environment.sfn.describe_execution.call_count == 9 * 4
     assert report["observation"] == {
         "scope": "bounded_polling_after_uploads", "requested_seconds": 5,
         "elapsed_seconds": 5, "complete": True, "permanent_absence_proven": False,
@@ -293,7 +294,8 @@ def test_initially_pending_valid_executions_can_pass_later(environment):
 @pytest.mark.parametrize("delayed_execution", [False, True])
 def test_slow_scan_requires_a_full_scan_starting_after_deadline(environment, delayed_execution):
     original = environment.sfn.describe_execution.side_effect
-    filenames = ["demo.pdf", "demo.jpg", "demo.png", "unsupported.exe", "empty.pdf", "mismatch.pdf", "oversize.pdf"]
+    filenames = ["demo.pdf", "demo.jpg", "demo.png", "unsupported.exe", "empty.pdf", "mismatch.pdf", "oversize.pdf",
+                 "corrupt.pdf", "declared.pdf"]
     observed_at = {name: [] for name in filenames}
     calls = 0
 
@@ -313,10 +315,10 @@ def test_slow_scan_requires_a_full_scan_starting_after_deadline(environment, del
     passed, report = run_and_report(environment, timeout=5)
     assert passed is (not delayed_execution)
     assert all(len(times) == 2 and times[-1] >= 5 for times in observed_at.values()), observed_at
-    assert observed_at["unsupported.exe"] == [2.4, 8.0]
+    assert observed_at["unsupported.exe"] == [2.4, 9.6]
     assert environment.clock.sleeps == []
     assert report["observation"]["requested_seconds"] == 5
-    assert report["observation"]["elapsed_seconds"] == 11.2
+    assert report["observation"]["elapsed_seconds"] == 14.4
     assert report["observation"]["complete"] is True
     if delayed_execution:
         unsupported = next(case for case in report["cases"] if case["s3_key"].endswith("/unsupported.exe"))

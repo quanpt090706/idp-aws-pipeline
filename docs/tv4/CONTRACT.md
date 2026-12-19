@@ -54,9 +54,9 @@ Bảng `JobCallbacks` do TV4 tạo ra (`infra/modules/tv4/dynamodb.tf`) để l�
 ```
 
 ### 3.2. Yêu cầu tính Bất biến (Idempotent) của `StartJob`:
-- Khi Step Functions retry (do lỗi mạng hoặc timeout), `StartJob` có thể được gọi lại với cùng `(document_id, attempt)`.
-- Lambda `StartJob` nên kiểm tra xem đã có job đang chạy cho document này chưa trước khi gọi lệnh `textract.start_*` mới để tránh tốn chi phí và tránh tạo 2 Textract job song song.
-- Lưu nguyên tử `job_id` và `task_token` vào bảng `JobCallbacks`.
+- `StartJob` tạo `ClientRequestToken` bằng SHA-256 từ `(user_id, document_id, document_type, attempt)` để Textract trả lại cùng `JobId` khi Step Functions retry với cùng bộ giá trị.
+- `StartJob` ghi `task_token` mới vào `JobCallbacks` khi bản ghi chưa có `callback_status = COMPLETED`. Nếu callback đã hoàn tất, `StartJob` giữ nguyên bản ghi và ném `TextractCallbackAlreadyConsumed` (không retry): task token mới không thể nhận kết quả cũ và Textract không gửi SNS lần nữa, nên Catch ghi `FAILED` ngay thay vì chờ hết 900 giây.
+- Giới hạn đã biết: nếu `StartJob` được Step Functions retry đúng lúc Parse vừa đọc task token cũ (lần gọi trước lỗi sau khi đã ghi `JobCallbacks`), Parse gửi kết quả vào token đã hết hiệu lực (Step Functions trả `TaskTimedOut`) rồi ném lỗi; lần retry bất đồng bộ của Lambda Parse đọc lại `JobCallbacks` và có thể giao kết quả cho token mới. Nếu các lần retry đó không giao được trước hạn, bước chờ hết `TimeoutSeconds` (900 giây) rồi Catch ghi `FAILED`. Lần retry của `StartJob` vẫn gọi API Start của Textract, nhưng với cùng `ClientRequestToken` nên Textract trả lại `JobId` cũ, không tạo job thứ hai và không tính thêm phí; người dùng tải lại để tạo lần xử lý mới. Muốn chuyển kết quả cũ sang token mới thì cần lưu kết quả và gửi lại theo token hiện hành, chưa làm trong bản này.
 
 ### 3.3. Payload Callback TV3 gửi qua `sfn.send_task_success`:
 Khi Textract hoàn tất (nhận tín hiệu qua SNS Topic $\rightarrow$ Lambda Parser):

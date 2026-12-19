@@ -8,16 +8,27 @@ later uses that mapping to resume the waiting execution.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import time
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 
 LOGGER = logging.getLogger(__name__)
 LOGGER.setLevel(logging.INFO)
+
+
+class TextractCallbackAlreadyConsumed(RuntimeError):
+    """Textract job của lần thử này đã có callback hoàn tất với task token cũ.
+
+    Lambda không thể chuyển kết quả cũ sang task token mới, và Textract sẽ không gửi
+    SNS lần nữa. Báo lỗi ngay để Catch ghi FAILED thay vì chờ hết TimeoutSeconds (900 s).
+    Lỗi này không nằm trong Retry nên không gọi Textract thêm lần nào.
+    """
 
 CALLBACK_TTL_SECONDS = 7 * 24 * 60 * 60
 SUPPORTED_DOCUMENT_TYPES = {"INVOICE", "TRANSCRIPT"}
@@ -67,19 +78,31 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         raise RuntimeError("Textract did not return JobId.")
 
     expires_at = int(time.time()) + CALLBACK_TTL_SECONDS
-    dynamodb.put_item(
-        TableName=settings["job_callbacks_table"],
-        Item={
-            "job_id": {"S": job_id},
-            "task_token": {"S": request["task_token"]},
-            "document_id": {"S": request["document_id"]},
-            "user_id": {"S": request["user_id"]},
-            "document_type": {"S": request["document_type"]},
-            "attempt": {"N": str(request["attempt"])},
-            "ttl": {"N": str(expires_at)},
-        },
-    )
-
+    try:
+        dynamodb.put_item(
+            TableName=settings["job_callbacks_table"],
+            Item={
+                "job_id": {"S": job_id},
+                "task_token": {"S": request["task_token"]},
+                "document_id": {"S": request["document_id"]},
+                "user_id": {"S": request["user_id"]},
+                "document_type": {"S": request["document_type"]},
+                "attempt": {"N": str(request["attempt"])},
+                "ttl": {"N": str(expires_at)},
+            },
+            ConditionExpression=(
+                "attribute_not_exists(callback_status) OR callback_status <> :completed"
+            ),
+            ExpressionAttributeValues={":completed": {"S": "COMPLETED"}},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        # Giữ nguyên bản ghi đã hoàn tất; task token mới sẽ không bao giờ nhận callback.
+        LOGGER.warning("Completed Textract job replayed with a new task token job_id=%s", job_id)
+        raise TextractCallbackAlreadyConsumed(
+            "Textract job already completed for this attempt; start a new attempt"
+        ) from None
     LOGGER.info(
         "Started Textract job document_id=%s document_type=%s job_id=%s attempt=%s",
         request["document_id"],
@@ -147,8 +170,14 @@ def _settings() -> dict[str, str]:
 def _request_token(request: dict[str, Any]) -> str:
     """Return a stable token so retries do not start a second paid OCR job."""
 
-    source = (
-        f"{request['document_id']}:{request['document_type']}:{request['attempt']}"
+    source = json.dumps(
+        (
+            request["user_id"],
+            request["document_id"],
+            request["document_type"],
+            request["attempt"],
+        ),
+        separators=(",", ":"),
     )
     return hashlib.sha256(source.encode("utf-8")).hexdigest()
 

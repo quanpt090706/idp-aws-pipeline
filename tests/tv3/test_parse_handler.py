@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 
@@ -15,6 +14,12 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 def load_json(path):
     with path.open(encoding="utf-8") as stream:
         return json.load(stream)
+
+
+def load_invoice_textract():
+    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw["ExpenseDocuments"][0]["Blocks"] = [{"BlockType": "LINE", "Text": "Hóa đơn"}]
+    return raw
 
 
 def dynamodb_item(**overrides):
@@ -109,7 +114,7 @@ def install_clients(monkeypatch, *, item, pages):
 
 
 def test_successful_invoice_callback_stores_raw_and_resumes_workflow(monkeypatch):
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     expected = load_json(FIXTURES / "expected" / "invoice.json")
     clients = install_clients(
         monkeypatch, item=dynamodb_item(), pages=[raw]
@@ -136,8 +141,24 @@ def test_successful_invoice_callback_stores_raw_and_resumes_workflow(monkeypatch
     assert clients["dynamodb"].update_calls
 
 
+def test_bookkeeping_failure_after_success_does_not_send_failure(monkeypatch, caplog):
+    raw = load_invoice_textract()
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
+
+    def fail_bookkeeping(*args):
+        raise RuntimeError("Callback bookkeeping is unavailable")
+
+    monkeypatch.setattr(handler, "_mark_completed", fail_bookkeeping)
+    result = handler.lambda_handler(sns_event(), None)
+
+    assert result["results"][0]["status"] == "SUCCEEDED"
+    assert len(clients["stepfunctions"].success_calls) == 1
+    assert clients["stepfunctions"].failure_calls == []
+    assert "Callback bookkeeping is unavailable" in caplog.text
+
+
 def test_low_confidence_result_is_marked_for_review(monkeypatch):
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     vendor = next(
         field
         for field in raw["ExpenseDocuments"][0]["SummaryFields"]
@@ -157,7 +178,7 @@ def test_low_confidence_result_is_marked_for_review(monkeypatch):
 
 
 def test_ambiguous_invoice_date_is_marked_for_review(monkeypatch):
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     date_field = next(
         field
         for field in raw["ExpenseDocuments"][0]["SummaryFields"]
@@ -243,7 +264,7 @@ def test_duplicate_completed_callback_is_ignored(monkeypatch):
 
 
 def test_partial_textract_result_requires_review(monkeypatch):
-    raw = copy.deepcopy(load_json(FIXTURES / "textract" / "invoice.json"))
+    raw = load_invoice_textract()
     clients = install_clients(
         monkeypatch, item=dynamodb_item(), pages=[raw]
     )
@@ -271,7 +292,7 @@ def test_upload_hints_cross_checked_against_textract(monkeypatch):
     import boto3
     from moto import mock_aws
 
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     fields = raw["ExpenseDocuments"][0]["SummaryFields"]
     date_field = next(f for f in fields if f["Type"]["Text"] == "INVOICE_RECEIPT_DATE")
     date_field["ValueDetection"]["Text"] = "25/04/2025"
@@ -326,7 +347,7 @@ def test_upload_hints_cross_checked_against_textract(monkeypatch):
     ("tax_score", "tax_amount", "LOW_CONFIDENCE"),
 ])
 def test_high_average_cannot_hide_invoice_errors(monkeypatch, change, field, code):
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     expense = raw["ExpenseDocuments"][0]
     summary = {f["Type"]["Text"]: f["ValueDetection"] for f in expense["SummaryFields"]}
     row = expense["LineItemGroups"][0]["LineItems"][0]["LineItemExpenseFields"]
@@ -347,9 +368,9 @@ def test_high_average_cannot_hide_invoice_errors(monkeypatch, change, field, cod
 
 
 def test_resolved_date_is_informational(monkeypatch):
-    raw = load_json(FIXTURES / "textract" / "invoice.json")
+    raw = load_invoice_textract()
     expense = raw["ExpenseDocuments"][0]
-    expense["Blocks"] = [{"BlockType": "LINE", "Text": "Hạn thanh toán 25/04/2025"}]
+    expense["Blocks"].append({"BlockType": "LINE", "Text": "Hạn thanh toán 25/04/2025"})
     field = next(f for f in expense["SummaryFields"] if f["Type"]["Text"] == "INVOICE_RECEIPT_DATE")
     field["ValueDetection"]["Text"] = "03/04/2025"
     clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[raw])
