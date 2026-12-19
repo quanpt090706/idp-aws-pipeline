@@ -237,7 +237,7 @@ Khi kiểm tra partial batch, xem `StarterRecordFailed` và DLQ. Nếu bật `al
 
 TV1/TV4 nhận contract tại [CONTRACT.md](CONTRACT.md), fixture tại `tests/fixtures`,
 test matrix/trạng thái tại [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
-Nội dung PR chuẩn bị ở [PR_DESCRIPTION.md](PR_DESCRIPTION.md).
+Nội dung PR chuẩn bị ở [PR_DESCRIPTION.md](PR_DESCRIPTION.md). PR hoàn thiện kế hoạch TV1–TV4: [PR_PLAN_TV.md](PR_PLAN_TV.md).
 Mã TV2 đã merge vào `main` qua các commit `19eef25` và `4948c24`. Checklist [PROGRESS.md](../../PROGRESS.md) còn chờ kiểm thử AWS.
 
 Sau demo, đối chiếu manifest smoke và chỉ dọn object/record test tương ứng bằng quyền được phép;
