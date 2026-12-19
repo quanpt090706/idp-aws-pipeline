@@ -1,0 +1,27 @@
+{
+  "ExpenseDocuments": [
+    {
+      "ExpenseIndex": 1,
+      "SummaryFields": [
+        {
+          "Type": {"Text": "VENDOR_NAME"},
+          "LabelDetection": {"Text": "Seller"},
+          "ValueDetection": {"Text": "Demo Seller", "Confidence": 98.0}
+        },
+        {
+          "Type": {"Text": "RECEIVER_NAME"},
+          "LabelDetection": {"Text": "Bill To"},
+          "ValueDetection": {"Text": "Demo Buyer", "Confidence": 99.9}
+        },
+        {
+          "Type": {"Text": "INVOICE_RECEIPT_DATE"},
+          "ValueDetection": {"Text": "2026-11-06", "Confidence": 96.0}
+        },
+        {
+          "Type": {"Text": "TOTAL"},
+          "ValueDetection": {"Text": "450.000 VND", "Confidence": 99.0}
+        }
+      ]
+    }
+  ]
+}

@@ -44,12 +44,16 @@ def run(config, session, sample_dir, timeout):
     sfn = session.client("stepfunctions")
     run_id = uuid.uuid4().hex[:12]
     user = f"tv2-test-{run_id}"
-    cases = [(path.name, path.read_bytes(), None) for path in required]
+    types = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".png": "image/png"}
+    # (tên file, nội dung, Content-Type khai báo khi upload, lý do từ chối mong đợi)
+    cases = [(path.name, path.read_bytes(), types[path.suffix], None) for path in required]
     cases += [
-        ("unsupported.exe", b"MZ-synthetic", "UNSUPPORTED_EXTENSION"),
-        ("empty.pdf", b"", "FILE_EMPTY"),
-        ("mismatch.pdf", b"\x89PNG\r\n\x1a\nsynthetic", "CONTENT_MISMATCH"),
-        ("oversize.pdf", b"%PDF-" + bytes(10 * 1024 * 1024), "FILE_TOO_LARGE"),
+        ("unsupported.exe", b"MZ-synthetic", "application/octet-stream", "UNSUPPORTED_EXTENSION"),
+        ("empty.pdf", b"", "application/pdf", "FILE_EMPTY"),
+        ("mismatch.pdf", b"\x89PNG\r\n\x1a\nsynthetic", "application/pdf", "CONTENT_MISMATCH"),
+        ("oversize.pdf", b"%PDF-" + bytes(10 * 1024 * 1024), "application/pdf", "FILE_TOO_LARGE"),
+        ("corrupt.pdf", b"%PDF-1.7\n%synthetic truncated body\n", "application/pdf", "PDF_CORRUPT"),
+        ("declared.pdf", required[0].read_bytes(), "image/png", "CONTENT_TYPE_MISMATCH"),
     ]
     manifest = {
         "run_id": run_id, "user_id": user, "scope": "tv2_ingestion", "ocr_verified": False, "cases": [],
@@ -62,7 +66,7 @@ def run(config, session, sample_dir, timeout):
     output = ROOT / "build" / "tv2"
     output.mkdir(parents=True, exist_ok=True)
     report_path = output / f"smoke-{run_id}.json"
-    for index, (filename, body, reject_reason) in enumerate(cases):
+    for index, (filename, body, content_type, reject_reason) in enumerate(cases):
         doc_id = str(uuid.uuid4())
         key = f"uploads/{user}/{doc_id}/{filename}"
         document_type = "INVOICE" if index % 2 == 0 else "TRANSCRIPT"
@@ -76,7 +80,7 @@ def run(config, session, sample_dir, timeout):
         case = {"document_id": doc_id, "s3_key": key, "expected_reject_reason": reject_reason}
         manifest["cases"].append(case)
         report_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        uploaded = s3.put_object(Bucket=config["upload_bucket"], Key=key, Body=body)
+        uploaded = s3.put_object(Bucket=config["upload_bucket"], Key=key, Body=body, ContentType=content_type)
         if reject_reason is None:
             expected_inputs[doc_id] = {
                 "schema_version": "1.0", "document_id": doc_id, "user_id": user,

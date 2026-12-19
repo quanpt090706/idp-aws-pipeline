@@ -57,7 +57,7 @@ the file directly to the signed S3 URL with the API's returned headers, without
 sending its token to S3. File size and extension are checked before API calls;
 TV2 validates actual file content and size in the pipeline. Polling stops when
 the document reaches `SUCCEEDED`, `NEEDS_REVIEW`, `FAILED` or `REJECTED`, or
-after six minutes until the user refreshes.
+after twenty minutes until the user refreshes.
 
 ## Deployment after reviewed Terraform apply
 

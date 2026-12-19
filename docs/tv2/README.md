@@ -1,18 +1,17 @@
 # TV2 — chạy local, nối Academy và bàn giao
 
-Mã thật nằm trong `lambdas/validate` và `lambdas/workflow-starter`.
-Contract triển khai theo đề xuất đã được chủ nhiệm phần TV2 đồng ý trong phiên làm việc này;
-TV1/TV4 vẫn cần xác nhận giao diện liên thông trước khi ghép cả hệ thống.
+Mã TV2 trong `lambdas/validate` và `lambdas/workflow-starter` đã merge vào `main`.
+TV1 và TV4 cần xác nhận giao diện liên thông khi kiểm thử cả hệ thống.
 Theo dõi từng Bước 0–13 tại [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 TV5 nhận code và bắt đầu kiểm tra môi trường tại [TV5_START_HERE.md](TV5_START_HERE.md).
-Theo yêu cầu hiện tại của TV5, nhóm tạm kiểm thử local trước; các bước AWS bên dưới dành cho giai đoạn sau.
+Smoke test toàn hệ thống còn chờ tài khoản hoặc lab AWS đủ quyền.
 
 ## 1. Kiểm thử trên máy
 
-Mở PowerShell tại gốc repo (máy TV2 hiện dùng `D:\aws_ck\idp-aws-pipeline`;
-máy TV5 dùng thư mục clone thực tế):
+Mở PowerShell tại gốc repo, ví dụ `D:\aws_ck`.
+Bộ test Python chạy trực tiếp trên Windows và Linux.
 
-Nếu vừa clone và chưa có `.venv`, tạo bằng Python đã cài (ưu tiên 3.12 trùng Lambda):
+Nếu chưa có `.venv`, tạo bằng Python 3.12.
 
 ```powershell
 python -m venv .venv
@@ -29,6 +28,10 @@ Ca integration chạy qua S3/DynamoDB/SQS/Step Functions giả lập, bao gồm 
 Moto không chứng minh IAM, S3 notification, SQS polling/retry, alarm hay Textract hoạt động trên AWS.
 
 ## 2. Đóng gói Lambda
+
+Stack chung trong `infra/` dùng layer AWS SDK chung cho các Lambda dạng ZIP.
+Build layer trước `terraform plan` hoặc `terraform apply` theo [hướng dẫn triển khai](../../README.md#triển-khai-root-stack).
+Lệnh dưới đây đóng gói Lambda cho stack kiểm thử riêng `infra/tv2-dev`.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\build_tv2.py
@@ -99,13 +102,23 @@ không chứng minh quyền tạo tài nguyên hay quyền runtime. Bản probe 
 
 ## 4. Terraform local và môi trường dev
 
+`infra/` là stack chung của dự án. Sau khi triển khai stack chung, lấy cấu hình cho preflight và smoke test từ output `tv2_config`.
+
+```powershell
+New-Item -ItemType Directory -Force build/tv2 | Out-Null
+terraform -chdir=infra output -json tv2_config |
+    Out-File -Encoding utf8 build/tv2/aws-dev.json
+```
+
+### Stack kiểm thử riêng của TV2
+
 `infra/modules/tv2` là module để TV5 ghép với bucket/table/workflow có sẵn.
 Mặc định module không sửa policy role hoặc notification của bucket hiện có.
 
 `infra/tv2-dev` dựng môi trường TV2 độc lập: bucket upload private, bảng Documents,
 ba queue, hai Lambda, log group, alarm và Standard workflow giả chỉ nhận input.
-Workflow giả không gọi Textract và không đổi `QUEUED → PROCESSING`; TV4 thay bằng workflow thật sau.
-Hạ tầng này chưa được deploy. Terraform dùng role có sẵn, không tự tạo IAM role.
+Workflow giả giữ trạng thái `QUEUED`. Stack kiểm thử dùng role có sẵn.
+Không áp dụng `infra/tv2-dev` vào cùng tài khoản AWS với stack chung khi tên tài nguyên trùng nhau.
 
 ```powershell
 .\scripts\install_terraform.ps1
@@ -118,13 +131,13 @@ $tf = ".\.tools\terraform\1.13.5\terraform.exe"
 
 `terraform test` dùng `mock_provider "aws"` và `command=plan`: không tạo tài nguyên.
 Nó kiểm tra Standard workflow, timeout/visibility, DLQ, partial batch và mặc định hạn chế sửa role/bucket.
-Root dev yêu cầu Terraform từ 1.11 để chạy test dùng plan-time override; helper vẫn cài bản 1.13.5.
+Stack kiểm thử yêu cầu Terraform từ 1.11 để chạy test dùng plan-time override. Helper cài bản 1.13.5.
 Khi bật policy IAM, StartExecution dùng ARN workflow gốc; alias/version được giới hạn thêm
 bằng điều kiện `states:StateMachineQualifier`, không cấp quyền rộng sang workflow khác.
 Terraform binary được tải từ HashiCorp, kiểm tra SHA256; provider đã chọn được ghi trong lock file.
 
-Khi đã có thông tin lab, sao chép `terraform.tfvars.example` thành `terraform.tfvars`,
-điền region/account/role. tfvars chỉ chứa định danh, không chứa credentials.
+Khi triển khai stack kiểm thử riêng, sao chép `infra/tv2-dev/terraform.tfvars.example` thành
+`infra/tv2-dev/terraform.tfvars` và điền region/account/role.
 Xác minh đúng account bằng `tv2_identity.py`. Đặt `enable_processing=true` khi role/workflow đã sẵn sàng.
 Provider giới hạn `allowed_account_ids` để chặn chạy nhầm account.
 
@@ -132,16 +145,18 @@ Provider giới hạn `allowed_account_ids` để chặn chạy nhầm account.
 & $tf -chdir=infra/tv2-dev plan -out tv2.tfplan
 # Đọc plan, xác nhận đúng dev account và tài nguyên trước khi áp dụng.
 & $tf -chdir=infra/tv2-dev apply tv2.tfplan
+New-Item -ItemType Directory -Force build/tv2 | Out-Null
 & $tf -chdir=infra/tv2-dev output -json tv2_config |
     Out-File -Encoding utf8 build\tv2\aws-dev.json
 ```
 
-Nếu TV5 đã tạo hạ tầng cùng tên, phải ghép module/import tài nguyên đúng cách,
-không apply thêm root dev để tránh xung đột. Chỉ một Terraform resource quản lý notification mỗi bucket.
+Chỉ một Terraform resource quản lý notification mỗi bucket.
 `manage_iam_policies=true` chỉ dùng khi lab cho phép chỉnh role; role dùng chung không đem lại
 phân tách quyền giữa hai Lambda như thiết kế production.
 
 ## 5. Kiểm tra môi trường và smoke test thật
+
+Dùng `build/tv2/aws-dev.json` xuất từ stack cần kiểm thử và thay `academy-lab` bằng profile của tài khoản tương ứng.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\tv2_preflight.py --config build\tv2\aws-dev.json --profile academy-lab
@@ -149,6 +164,7 @@ phân tách quyền giữa hai Lambda như thiết kế production.
 
 Preflight chỉ gọi API đọc: đối chiếu account/region, PK/SK đều kiểu String, Standard workflow,
 env/handler, queue/DLQ/retention/visibility, mapping enabled + partial batch và failure destination.
+Preflight yêu cầu `maxReceiveCount` ít nhất là 5. Hàng đợi xử lý trong stack chung đặt giá trị này là 5.
 Mọi mapping đang bật của đúng function/queue phải có `ReportBatchItemFailures`;
 visibility phải ít nhất `6 × Starter timeout + batch window lớn nhất của các mapping đó`.
 Check `validate_max_file_size` yêu cầu đúng giới hạn contract hiện tại 10485760 byte;
@@ -165,8 +181,8 @@ khác 0 và tối đa 10 MiB. Chỉ khi đúng dev lab và preflight xanh:
 .\.venv\Scripts\python.exe scripts\tv2_smoke.py --config build\tv2\aws-dev.json --samples tests\samples --profile academy-lab --confirm-dev-write
 ```
 
-Script tạo record/document_id mới và upload 7 ca: PDF/JPG/PNG hợp lệ, sai đuôi, rỗng,
-sai chữ ký, quá lớn. Nó kiểm tra status/reject_reason của DDB và đúng 11 trường input workflow theo kiểu/giá trị;
+Script tạo record/document_id mới và upload 9 ca: PDF/JPG/PNG hợp lệ, sai đuôi, rỗng,
+sai chữ ký, quá lớn, PDF hỏng và Content-Type khai sai. Mỗi ca upload kèm Content-Type như URL ký của TV1. Nó kiểm tra status/reject_reason của DDB và đúng 11 trường input workflow theo kiểu/giá trị;
 ETag kỳ vọng lấy từ response upload S3, không tự suy ra MD5. Input thiếu/thừa trường hoặc sai dữ liệu đều không đạt;
 report chỉ lưu tên trường không khớp, không chép nguyên input vào log. Ca REJECTED phải không có execution.
 `input_mismatch_fields` dùng `$` cho JSON lỗi/không phải object, `$extra` cho trường dư;
@@ -193,8 +209,10 @@ Các ca fault injection chỉ chạy trên môi trường dev riêng có thể k
 - File không hợp lệ: Documents REJECTED, giữ lý do; không enqueue.
 - Validate lỗi SDK/record/key: Lambda async retry 2 lần, max age 3600s;
   invocation lỗi hết lượt đi vào `validate-failures`. Theo dõi cả DestinationDeliveryFailures.
-- SQS có thể đến trước khi Validate ghi QUEUED: Starter trả partial failure để nhận lại sau visibility.
-- Starter lỗi: chỉ retry messageId lỗi, maxReceiveCount=5, Processing DLQ giữ 14 ngày.
+- Trong stack chung, Validate đặt `QUEUE_DELAY_SECONDS=2` để gửi message với `DelaySeconds=2`.
+  Nếu Starter vẫn nhận message trước khi Validate ghi `QUEUED`, Starter trả partial failure để nhận lại sau visibility timeout.
+- Khi Starter gặp lỗi, SQS chỉ thử lại `messageId` lỗi. Hàng đợi xử lý trong stack chung có visibility timeout 180 giây,
+  `maxReceiveCount=5` và DLQ giữ message trong 14 ngày.
   Không có giao dịch nguyên tử SQS + DynamoDB; lỗi kéo dài vẫn cần xử lý thủ công.
 - `validate-failures` chứa envelope invocation: lấy riêng `requestPayload` gọi lại Validate sau khi sửa.
   Không đưa envelope này vào Processing queue.
@@ -211,21 +229,21 @@ Sau 90 ngày tên có thể được tái sử dụng; cơ chế hiện tại kh
 
 Log JSON/EMF, không ghi body, tên file, S3 key hay credential. Namespace `IDP/Ingestion` hiện dùng cho
 một dev environment trong account; nếu chạy nhiều environment chung account, TV5 cần thêm dimension Environment.
-Alarm đã khai báo trong Terraform, nhưng chưa có bằng chứng ALARM/SNS thật cho đến khi deploy/test.
-Native alarm lỗi Lambda/workflow và hai hàng lỗi dùng 1 trong 2 kỳ một phút vượt ngưỡng 1;
-alarm tuổi queue giữ ngưỡng ít nhất 300 giây ở cả 2 kỳ để phát hiện backlog kéo dài.
-Không dựa vào Lambda Errors cho partial batch: xem StarterRecordFailed và DLQ.
+Trong stack chung, Terraform quản lý log group theo mẫu `/<project>/<env>/lambda/<name>`,
+ví dụ `/idp/dev/lambda/validate`. `log_retention_days` mặc định là 7 ngày.
+CloudWatch theo dõi lỗi Lambda Workflow Starter, metric `IDP/Ingestion` `StarterRecordFailed`, DLQ và `validate-failures`.
+Alarm tuổi message cũ nhất dùng ngưỡng từ 300 giây trong 2 kỳ liên tiếp, mỗi kỳ 60 giây.
+Khi kiểm tra partial batch, xem `StarterRecordFailed` và DLQ. Nếu bật `alert_email`, xác nhận đăng ký SNS qua email.
 
 TV1/TV4 nhận contract tại [CONTRACT.md](CONTRACT.md), fixture tại `tests/fixtures`,
 test matrix/trạng thái tại [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 Nội dung PR chuẩn bị ở [PR_DESCRIPTION.md](PR_DESCRIPTION.md).
-Nhánh bàn giao là `feature/tv2-ingestion-aws-handoff`. Checklist PROGRESS chưa đánh dấu [x]
-vì chưa hoàn tất tiêu chí kiểm thử AWS và merge vào main; việc có nhánh Git không thay thế các tiêu chí đó.
+Mã TV2 đã merge vào `main` qua các commit `19eef25` và `4948c24`. Checklist [PROGRESS.md](../../PROGRESS.md) còn chờ kiểm thử AWS.
 
 Sau demo, đối chiếu manifest smoke và chỉ dọn object/record test tương ứng bằng quyền được phép;
 không xóa toàn bucket hoặc các document khác. TV5 kiểm tra lại queue/workflow/log và chi phí.
-Root dev đặt `force_destroy=false`: bucket còn dữ liệu sẽ chặn destroy; cần dọn đúng dữ liệu đã xác minh
-và đọc `terraform plan -destroy` trước khi xóa dev stack. Khi rollback code, giữ artifact/manifest phiên bản
+Stack `infra/tv2-dev` đặt `force_destroy=false`. Cần dọn dữ liệu đã xác minh và đọc
+`terraform -chdir=infra/tv2-dev plan -destroy` trước khi xóa stack kiểm thử. Khi rollback code, giữ artifact/manifest phiên bản
 trước rồi cập nhật ZIP qua Terraform; tạm disable event source mapping nếu cần dừng tiêu thụ.
 
 Giới hạn: kiểm tra chữ ký không phát hiện mọi file hỏng/malware; TV3/TV4 xử lý lỗi Textract.
@@ -239,10 +257,10 @@ Step Functions history có input; hạn chế quyền đọc và không bật lo
 Terraform mock test là dữ liệu tự dựng để kiểm tra code. Các số tiền trong `docs/data-model.md`
 chỉ minh họa schema, không phải kết quả OCR. Giữ dữ liệu này trong test; không trình bày nó như log AWS thật.
 
-Số test đạt là kết quả chạy thực tế trên máy, ghi tại `build/tv2/test-results.xml`;
-ca 20 tài liệu là Moto chạy local, không phải đo tải đồng thời trên AWS. SHA256/bytes của ZIP
-được tính khi build và ghi tại `build/tv2/manifest.json`. Không dùng các giá trị này để suy ra p95,
-chi phí hay độ chính xác OCR. Những số đo đó hiện chưa có và được giữ chờ trong bảng trạng thái.
+Số liệu kiểm thử mới nhất đã xác minh được ghi trong [PROGRESS.md](../../PROGRESS.md) hoặc PR liên quan.
+Khi chạy lệnh pytest ở trên, xem kết quả tại `build/tv2/test-results.xml`.
+SHA256 và kích thước ZIP được tính khi build và ghi tại `build/tv2/manifest.json`.
+Các số đo p95, chi phí và độ chính xác OCR còn chờ kiểm thử trên AWS.
 
 Tên/ARN thật trong `aws-dev.example.json` tiếp tục để trống đến khi TV4/TV5 cung cấp.
 Các phần còn phụ thuộc thành viên khác được liệt kê tại

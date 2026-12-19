@@ -139,12 +139,26 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException",
-            "Textract.ThrottlingException"
+            "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "ProvisionedThroughputExceededException",
+            "LimitExceededException",
+            "InternalServerError",
+            "RequestLimitExceeded"
+          ],
+          "Comment": "Lambda StartJob báo lỗi Textract/DynamoDB bằng đúng tên lớp boto3, không có tiền tố Textract. RequestLimitExceeded đến từ bảng JobCallbacks sau khi Textract đã nhận job. ClientRequestToken giữ nguyên nên retry không tạo job OCR thứ hai.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [
@@ -181,12 +195,26 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException",
-            "Textract.ThrottlingException"
+            "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "ProvisionedThroughputExceededException",
+            "LimitExceededException",
+            "InternalServerError",
+            "RequestLimitExceeded"
+          ],
+          "Comment": "Lambda StartJob báo lỗi Textract/DynamoDB bằng đúng tên lớp boto3, không có tiền tố Textract. RequestLimitExceeded đến từ bảng JobCallbacks sau khi Textract đã nhận job. ClientRequestToken giữ nguyên nên retry không tạo job OCR thứ hai.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [
@@ -369,7 +397,8 @@
           "user_id.$": "$.user_id",
           "document_type.$": "$.document_type",
           "file_name.$": "$.file_name",
-          "ocr_result.$": "$.ocr_result"
+          "ocr_result.$": "$.ocr_result",
+          "execution_id.$": "$$.Execution.Id"
         }
       },
       "ResultPath": "$.notification_result",
@@ -384,6 +413,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 2,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["NotificationRetryableError"],
+          "Comment": "SES từ chối rõ ràng (throttling) trước khi nhận mail; Lambda đã nhả claim nên gửi lại không bị trùng.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [
@@ -432,7 +469,7 @@
           "PK": { "S.$": "States.Format('USER#{}', $.user_id)" },
           "SK": { "S.$": "States.Format('DOC#{}', $.document_id)" }
         },
-        "UpdateExpression": "SET #status = :failed, error_reason = :error_reason, updated_at = :now",
+        "UpdateExpression": "SET #status = :failed, error_reason = :error_reason, updated_at = :now, sfn_execution_id = :exec_id",
         "ConditionExpression": "attribute_exists(PK) AND #status IN (:queued, :processing) AND (attribute_not_exists(sfn_execution_id) OR sfn_execution_id = :exec_id)",
         "ExpressionAttributeNames": { "#status": "status" },
         "ExpressionAttributeValues": {
@@ -491,7 +528,8 @@
           "document_type.$": "$.document_type",
           "file_name.$": "$.file_name",
           "status": "FAILED",
-          "error_info.$": "$.error_info"
+          "error_info.$": "$.error_info",
+          "execution_id.$": "$$.Execution.Id"
         }
       },
       "ResultPath": "$.notification_result",
@@ -506,6 +544,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 2,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": ["NotificationRetryableError"],
+          "Comment": "SES từ chối rõ ràng (throttling) trước khi nhận mail; Lambda đã nhả claim nên gửi lại không bị trùng.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [

@@ -8,7 +8,7 @@ from moto import mock_aws
 import app
 import handler
 from config import Settings
-from helpers import JPG_BYTES, PDF_BYTES, PNG_BYTES, make_s3_event, make_sqs_record
+from helpers import JPG_BYTES, PDF_BYTES, PNG_BYTES, content_type_of, make_s3_event, make_sqs_record
 from repository import DocumentRepository
 from s3_event import parse_s3_event
 
@@ -35,7 +35,8 @@ def test_upload_validate_sqs_starter_standard_workflow(count, leading_dot):
             definition=json.dumps({"StartAt": "Accept", "States": {"Accept": {"Type": "Pass", "End": True}}}),
             roleArn="arn:aws:iam::123456789012:role/test-role",
         )["stateMachineArn"]
-        deps = handler.Dependencies(Settings("Documents", queue_url, upload_bucket=bucket), s3, sqs, DocumentRepository(table))
+        settings = Settings("Documents", queue_url, upload_bucket=bucket, queue_delay_seconds=0)
+        deps = handler.Dependencies(settings, s3, sqs, DocumentRepository(table))
         starter = app.Dependencies(table, sfn, machine_arn, bucket)
         formats = [("pdf", PDF_BYTES), ("jpg", JPG_BYTES), ("png", PNG_BYTES)]
         for i in range(count):
@@ -48,7 +49,8 @@ def test_upload_validate_sqs_starter_standard_workflow(count, leading_dot):
                 "document_id": document_id, "user_id": "test-user",
                 "document_type": "INVOICE" if i % 2 == 0 else "TRANSCRIPT", "status": "UPLOAD_PENDING",
             })
-            etag = s3.put_object(Bucket=bucket, Key=key, Body=data)["ETag"].strip('"')
+            etag = s3.put_object(Bucket=bucket, Key=key, Body=data,
+                                 ContentType=content_type_of(key))["ETag"].strip('"')
             obj = parse_s3_event(make_s3_event(bucket, key, len(data), etag=etag))[0]
             assert handler.process_object(obj, deps, "integration") == "QUEUED"
             assert handler.process_object(obj, deps, "replayed-s3") == "DUPLICATE"

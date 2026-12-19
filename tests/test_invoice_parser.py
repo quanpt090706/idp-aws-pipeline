@@ -5,7 +5,7 @@ import json
 import unittest
 from pathlib import Path
 
-from lambdas.parse import parse_invoice
+from lambdas.parse import handler, parse_invoice
 from lambdas.parse.parsers.common import parse_date, parse_number
 
 
@@ -25,6 +25,52 @@ class InvoiceParserTest(unittest.TestCase):
         expected = load_json(FIXTURES / "expected" / "invoice.json")
 
         self.assertEqual(parse_invoice(self.raw), expected)
+
+    def test_vendor_wins_over_higher_confidence_receiver(self) -> None:
+        raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
+
+        result = parse_invoice(raw)
+
+        self.assertEqual(result["extracted"]["vendor_name"], "Demo Seller")
+        self.assertEqual(result["warnings"], [])
+
+    def test_receiver_only_leaves_vendor_missing_and_requires_review(self) -> None:
+        raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
+        document = raw["ExpenseDocuments"][0]
+        document["SummaryFields"] = [
+            field for field in document["SummaryFields"] if field["Type"]["Text"] != "VENDOR_NAME"
+        ]
+        receiver = document["SummaryFields"][0]
+
+        for field_type, label in (("RECEIVER_NAME", "Bill To"), ("RECEIVER_ADDRESS", "Vendor")):
+            with self.subTest(field_type=field_type):
+                receiver["Type"]["Text"] = field_type
+                receiver["LabelDetection"]["Text"] = label
+
+                result = parse_invoice(raw)
+                warning_pairs = [(warning["code"], warning["field"]) for warning in result["warnings"]]
+
+                self.assertIsNone(result["extracted"]["vendor_name"])
+                self.assertEqual(warning_pairs, [("MISSING_REQUIRED_FIELD", "vendor_name")])
+                self.assertEqual(handler._result_status(result), "NEEDS_REVIEW")
+
+    def test_discarded_line_item_warnings_use_collection_path(self) -> None:
+        items = self.raw["ExpenseDocuments"][0]["LineItemGroups"][0]["LineItems"]
+        items.insert(0, {"LineItemExpenseFields": [
+            {"Type": {"Text": "PRICE"}, "ValueDetection": {"Text": "unreadable", "Confidence": 95.0}},
+        ]})
+
+        result = parse_invoice(self.raw)
+
+        self.assertEqual([item["description"] for item in result["extracted"]["items"]], ["Sua tuoi", "Banh demo"])
+        warning_details = {
+            (warning["code"], warning["field"], warning.get("source_row"))
+            for warning in result["warnings"]
+        }
+        self.assertEqual(warning_details, {
+            ("EMPTY_LINE_ITEM", "items", 1),
+            ("INVALID_LINE_ITEM_VALUE", "items", 1),
+        })
 
     def test_missing_and_low_confidence_fields_create_warnings(self) -> None:
         raw = copy.deepcopy(self.raw)

@@ -1,10 +1,13 @@
+from dataclasses import replace
+from unittest.mock import Mock
+
 import boto3
 import pytest
 from moto import mock_aws
 
 from config import Settings
 from handler import Dependencies, MissingDocumentError, process_object
-from helpers import PDF_BYTES, make_s3_event
+from helpers import PDF_BYTES, content_type_of, make_s3_event
 from repository import DocumentRepository
 from s3_event import parse_s3_event
 
@@ -35,11 +38,12 @@ def aws_case():
         )
         sqs = boto3.client("sqs", region_name=REGION)
         queue_url = sqs.create_queue(QueueName="processing-test")["QueueUrl"]
-        deps = Dependencies(Settings("DocumentsTest", queue_url), s3, sqs, DocumentRepository(table))
+        settings = Settings("DocumentsTest", queue_url, queue_delay_seconds=0)
+        deps = Dependencies(settings, s3, sqs, DocumentRepository(table))
         yield deps, table
 
 
-def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True):
+def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True, content_type=None):
     deps, table = aws_case
     key = f"uploads/test-user-1/{DOC_ID}/{file_name}"
     if create_record:
@@ -49,7 +53,8 @@ def upload(aws_case, *, file_name="test.pdf", body=PDF_BYTES, create_record=True
             "file_name": file_name, "document_type": "INVOICE",
             "status": "UPLOAD_PENDING",
         })
-    put = deps.s3.put_object(Bucket=BUCKET, Key=key, Body=body)
+    put = deps.s3.put_object(Bucket=BUCKET, Key=key, Body=body,
+                             ContentType=content_type or content_type_of(file_name))
     event = make_s3_event(BUCKET, key, len(body), etag=put["ETag"].strip('"'))
     return parse_s3_event(event)[0]
 
@@ -69,6 +74,17 @@ def test_valid_pdf_queued_once(aws_case):
     assert document(table)["object_etag"] == obj.etag
     messages = deps.sqs.receive_message(QueueUrl=deps.settings.queue_url).get("Messages", [])
     assert len(messages) == 1
+
+
+def test_sqs_message_uses_configured_delay(aws_case, monkeypatch):
+    deps, _ = aws_case
+    deps.settings = replace(deps.settings, queue_delay_seconds=7)
+    send_message = Mock(wraps=deps.sqs.send_message)
+    monkeypatch.setattr(deps.sqs, "send_message", send_message)
+
+    assert process_object(upload(aws_case), deps, "request-1") == "QUEUED"
+    assert send_message.call_count == 1
+    assert send_message.call_args.kwargs["DelaySeconds"] == 7
 
 
 def test_invalid_extension_rejected_without_queueing(aws_case):

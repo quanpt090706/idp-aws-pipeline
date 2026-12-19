@@ -4,7 +4,7 @@
 # Đóng vai trò là bộ đệm chịu tải (Shock Absorber):
 # - Nhận thông báo upload từ S3 Event
 # - Đệm tải chống throttle cho Lambda và Textract
-# - Cách ly tin nhắn lỗi vào DLQ sau 3 lần retry thất bại
+# - Cách ly tin nhắn lỗi vào DLQ sau 5 lần nhận thất bại
 ################################################################################
 
 # 1. Dead Letter Queue (DLQ) cho ingestion
@@ -32,7 +32,9 @@ resource "aws_sqs_queue" "processing" {
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.ingestion_dlq.arn
-    maxReceiveCount     = 3 # Thử lại tối đa 3 lần trước khi đẩy vào DLQ
+    # 5 lần nhận (khớp contract TV2 và scripts/tv2_preflight.py): Starter có thể trả
+    # NotReady vài lần khi message đến trước lúc Validate ghi QUEUED.
+    maxReceiveCount = 5
   })
 }
 

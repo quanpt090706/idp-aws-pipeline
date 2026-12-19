@@ -3,10 +3,15 @@ import html
 import json
 import os
 import re
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.config import Config
+from botocore.exceptions import (
+    BotoCoreError, ClientError, ConnectionClosedError, EndpointConnectionError, ReadTimeoutError,
+)
 
 DOC_TYPE_MAP = {
     "INVOICE": "Hóa đơn (INVOICE)",
@@ -23,7 +28,21 @@ USER_FRIENDLY_ERRORS = {
 
 # Khởi tạo boto3 client ở module level để tái dùng HTTP connection (Keep-Alive) giữa các lần invoke
 _AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
-ses_client = boto3.client("ses", region_name=_AWS_REGION)
+# Leave time in the 30s invocation for the claim and the final DynamoDB write.
+# Step Functions owns retries for known rejections.
+_NO_RETRY = {"total_max_attempts": 1, "mode": "standard"}
+_DDB_CONFIG = Config(connect_timeout=1, read_timeout=2, retries=_NO_RETRY)
+ses_client = boto3.client(
+    "ses", region_name=_AWS_REGION, config=Config(connect_timeout=2, read_timeout=6, retries=_NO_RETRY)
+)
+# SES trả các mã này khi chưa nhận yêu cầu: chắc chắn mail chưa đi, nhả giữ chỗ rồi thử lại.
+RETRYABLE_SES_ERRORS = {"Throttling", "ThrottlingException", "TooManyRequestsException"}
+# Lỗi phía máy chủ (5xx): SES có thể đã nhận mail rồi mới lỗi, không được gửi lại.
+AMBIGUOUS_SES_ERRORS = {"InternalFailure", "ServiceUnavailable", "InternalServerError"}
+
+
+class NotificationRetryableError(Exception):
+    """SES đã từ chối yêu cầu và Step Functions có thể thử lại."""
 
 
 def sanitize_header_value(val: str, max_length: int = 60) -> str:
@@ -57,7 +76,7 @@ def get_recipient_email(
     table_name = os.environ.get("DOCUMENTS_TABLE")
     if table_name and user_id and document_id:
         try:
-            dynamodb = boto3.resource("dynamodb", region_name=_AWS_REGION)
+            dynamodb = boto3.resource("dynamodb", region_name=_AWS_REGION, config=_DDB_CONFIG)
             table = dynamodb.Table(table_name)
             resp = table.get_item(Key={"PK": f"USER#{user_id}", "SK": f"DOC#{document_id}"})
             item = resp.get("Item")
@@ -83,6 +102,14 @@ def get_friendly_error_message(error_info: Any) -> str:
     return USER_FRIENDLY_ERRORS.get(err_type, "Đã xảy ra sự cố kỹ thuật trong quá trình xử lý tài liệu.")
 
 
+def _notification_status(event: Dict[str, Any]) -> Optional[str]:
+    status = event.get("status")
+    ocr = event.get("ocr_result")
+    if status != "FAILED" and isinstance(ocr, dict):
+        return ocr.get("status") or status
+    return status
+
+
 def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
     """Tạo Subject, Body HTML và Plain Text an toàn, hỗ trợ cả nested ocr_result và flat payload."""
     raw_doc_id = str(event.get("document_id") or "N/A")
@@ -96,7 +123,7 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
 
     # Đọc linh hoạt từ nested ocr_result hoặc flat fields
     ocr = event.get("ocr_result") if isinstance(event.get("ocr_result"), dict) else {}
-    status = ocr.get("status") or event.get("status") or "UNKNOWN"
+    status = _notification_status(event) or "UNKNOWN"
 
     raw_conf = ocr.get("confidence") if "confidence" in ocr else event.get("confidence")
     if ocr.get("route") == "PDF_TEXT":
@@ -145,15 +172,16 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
     plain_extracted_lines = []
 
     if status in ("SUCCEEDED", "NEEDS_REVIEW") and summary:
-        if raw_doc_type == "INVOICE":
-            if "vendor" in summary:
-                vendor_esc = html.escape(str(summary["vendor"]))
+        if raw_doc_type == "INVOICE" and isinstance(summary, dict):
+            vendor = summary.get("vendor_name") or summary.get("vendor")
+            if vendor is not None:
+                vendor_esc = html.escape(str(vendor))
                 extracted_rows_html += f"""
                 <tr>
                     <td style="padding: 10px; border-bottom: 1px solid #e9ecef; font-weight: bold;">Đơn vị phát hành:</td>
                     <td style="padding: 10px; border-bottom: 1px solid #e9ecef;">{vendor_esc}</td>
                 </tr>"""
-                plain_extracted_lines.append(f"Đơn vị phát hành: {summary['vendor']}")
+                plain_extracted_lines.append(f"Đơn vị phát hành: {vendor}")
             if "total_amount" in summary:
                 total_esc = html.escape(str(summary["total_amount"]))
                 extracted_rows_html += f"""
@@ -299,10 +327,115 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
     return {"subject": subject, "html": html_body, "text": "\n".join(plain_text_lines)}
 
 
+
+def _claim(table: Any, key: Dict[str, str], execution_id: str, status: Optional[str], owner: str) -> str:
+    """Giữ chỗ gửi email cho đúng 1 execution trước khi gọi SES.
+
+    Pha 1 ghi CLAIMED; lần ghi này mơ hồ (mất phản hồi) thì lần thử lại vẫn giữ chỗ lại được.
+    Pha 2 ghi SENDING kèm `owner` (request id của lần gọi Lambda). Nếu pha 2 lỗi, đọc lại bản ghi:
+    chính lần gọi này giữ SENDING thì gửi tiếp; còn CLAIMED thì báo retry.
+
+    Trả "OWNED" (được gửi), "DUPLICATE" (đã gửi/không khớp tài liệu) hoặc "UNKNOWN"
+    (một lần gọi khác đã tới SENDING mà chưa có MessageId: không rõ mail đã đi hay chưa).
+    """
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression=(
+                "SET notification_execution = :exec, notification_status = :status, "
+                "notification_claimed_at = :now, notification_state = :claimed "
+                "REMOVE notification_message_id, notification_owner"
+            ),
+            ConditionExpression=(
+                "sfn_execution_id = :exec AND #s = :status AND "
+                "(attribute_not_exists(notification_execution) OR notification_execution <> :exec "
+                "OR notification_state = :claimed)"
+            ),
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={
+                ":exec": execution_id, ":status": status,
+                ":now": datetime.now(timezone.utc).isoformat(), ":claimed": "CLAIMED",
+            },
+        )
+    except ClientError as err:
+        if err.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise NotificationRetryableError(f"claim write failed: {err.response['Error']['Code']}") from err
+        return _existing_claim(table, key, execution_id)
+    except BotoCoreError as err:
+        raise NotificationRetryableError(f"claim write failed: {type(err).__name__}") from err
+
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression="SET notification_state = :sending, notification_owner = :owner",
+            ConditionExpression=(
+                "notification_execution = :exec AND (notification_state = :claimed "
+                "OR (notification_state = :sending AND notification_owner = :owner))"
+            ),
+            ExpressionAttributeValues={
+                ":exec": execution_id, ":claimed": "CLAIMED", ":sending": "SENDING", ":owner": owner,
+            },
+        )
+        return "OWNED"
+    except (BotoCoreError, ClientError) as err:
+        if isinstance(err, ClientError) and err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return _existing_claim(table, key, execution_id)
+        try:
+            item = table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+        except (BotoCoreError, ClientError):
+            raise NotificationRetryableError("claim state unknown") from err
+        if (item.get("notification_execution") == execution_id and item.get("notification_state") == "SENDING"
+                and item.get("notification_owner") == owner):
+            return "OWNED"  # pha 2 đã ghi nhưng mất phản hồi: chính lần gọi này giữ chỗ
+        raise NotificationRetryableError("claim not confirmed") from err
+
+
+def _existing_claim(table: Any, key: Dict[str, str], execution_id: str) -> str:
+    try:
+        item = table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+    except (BotoCoreError, ClientError) as err:
+        raise NotificationRetryableError("claim state unreadable") from err
+    # Bản ghi cũ (trước khi có notification_state) cũng chưa chắc mail đã đi.
+    if (item.get("notification_execution") == execution_id
+            and item.get("notification_state") in ("SENDING", None)
+            and not item.get("notification_message_id")):
+        return "UNKNOWN"
+    return "DUPLICATE"
+
+
+def _release_claim(table: Any, key: Dict[str, str], execution_id: str, owner: str) -> bool:
+    """Nhả giữ chỗ của chính lần gọi này. Trả True khi chắc chắn đã nhả."""
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression=(
+                "REMOVE notification_execution, notification_status, notification_claimed_at, "
+                "notification_state, notification_owner"
+            ),
+            ConditionExpression="notification_execution = :exec AND notification_owner = :owner",
+            ExpressionAttributeValues={":exec": execution_id, ":owner": owner},
+        )
+        return True
+    except Exception:  # lệnh có thể đã ghi mà mất phản hồi: đọc lại cho chắc
+        try:
+            item = table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+        except Exception:
+            return False
+        return not (item.get("notification_execution") == execution_id
+                    and item.get("notification_owner") == owner)
+
+
 def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
+    result = _notify(event, context)
+    if result["status"] in {"UNKNOWN_DELIVERY", "FAILED_TO_SEND", "ERROR", "SKIPPED_NO_RECIPIENT"}:
+        print(json.dumps({"event": "notification_delivery_issue", "status": result["status"]}))
+    return result
+
+
+def _notify(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
     Handler gửi email qua Amazon SES.
-    Toàn bộ logic được bọc trong try/except để không bao giờ làm crash pipeline.
+    Chỉ ném NotificationRetryableError để Step Functions thử lại khi SES từ chối tạm thời.
     """
     try:
         user_id = str(event.get("user_id") or "")
@@ -321,33 +454,101 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
         sender = os.environ.get("SENDER_EMAIL", "noreply@idp-pipeline.aws")
         content = render_email_content(event)
 
-        response = ses_client.send_email(
-            Source=sender,
-            Destination={"ToAddresses": [recipient]},
-            Message={
-                "Subject": {"Data": content["subject"], "Charset": "UTF-8"},
-                "Body": {
-                    "Html": {"Data": content["html"], "Charset": "UTF-8"},
-                    "Text": {"Data": content["text"], "Charset": "UTF-8"}
+        table = None
+        table_name = os.environ.get("DOCUMENTS_TABLE")
+        execution_id = event.get("execution_id")
+        if table_name and execution_id and user_id and document_id:
+            table = boto3.resource("dynamodb", region_name=_AWS_REGION, config=_DDB_CONFIG).Table(table_name)
+            key = {"PK": f"USER#{user_id}", "SK": f"DOC#{document_id}"}
+            status = _notification_status(event)
+            owner = getattr(context, "aws_request_id", None) or str(uuid.uuid4())
+            claim = _claim(table, key, execution_id, status, owner)
+            if claim != "OWNED":
+                print(
+                    f"[INFO] Không gửi email ({claim}): doc_id={document_id}, "
+                    f"execution_id={execution_id}, status={status}"
+                )
+                outcome = "UNKNOWN_DELIVERY" if claim == "UNKNOWN" else "SKIPPED_DUPLICATE"
+                return {"status": outcome, "document_id": document_id}
+        else:
+            print(
+                f"[WARN] Thiếu DOCUMENTS_TABLE hoặc thông tin execution/tài liệu, "
+                f"gửi email theo luồng cũ: doc_id={document_id}"
+            )
+
+        try:
+            response = ses_client.send_email(
+                Source=sender,
+                Destination={"ToAddresses": [recipient]},
+                Message={
+                    "Subject": {"Data": content["subject"], "Charset": "UTF-8"},
+                    "Body": {
+                        "Html": {"Data": content["html"], "Charset": "UTF-8"},
+                        "Text": {"Data": content["text"], "Charset": "UTF-8"}
+                    }
                 }
+            )
+        except ClientError as err:
+            err_code = err.response.get("Error", {}).get("Code", "Unknown")
+            err_msg = err.response.get("Error", {}).get("Message", "")
+            # Xét 5xx trước: 503 kèm mã Throttling vẫn chưa chắc SES chưa nhận mail.
+            http_status = err.response.get("ResponseMetadata", {}).get("HTTPStatusCode") or 0
+            if table is not None and (err_code in AMBIGUOUS_SES_ERRORS or http_status >= 500):
+                # Giữ nguyên SENDING: lần replay sẽ trả UNKNOWN_DELIVERY thay vì gửi trùng.
+                print(f"[WARN] SES lỗi phía máy chủ ({err_code}), không rõ mail đã đi chưa: doc_id={document_id}")
+                return {"status": "UNKNOWN_DELIVERY", "document_id": document_id, "error_code": err_code}
+
+            if table is not None and err_code in RETRYABLE_SES_ERRORS:
+                if not _release_claim(table, key, execution_id, owner):
+                    # Claim còn nguyên thì lần thử lại sẽ bị bỏ qua: báo rõ thay vì retry vô ích.
+                    print(f"[WARN] Không thể giải phóng giữ chỗ email, không gửi lại: doc_id={document_id}")
+                    return {"status": "FAILED_TO_SEND", "error_code": err_code,
+                            "error_message": err_msg, "claim_released": False}
+                raise NotificationRetryableError(f"{err_code}: {err_msg}") from err
+
+            print(f"[WARN] Lỗi khi gọi Amazon SES ({err_code}): {err_msg}. Nuốt lỗi bảo vệ pipeline.")
+            if table is not None:
+                try:  # SES từ chối hẳn: biết chắc mail chưa đi, đánh dấu để lần replay không báo "không rõ".
+                    table.update_item(
+                        Key=key, UpdateExpression="SET notification_state = :rejected",
+                        ConditionExpression="notification_execution = :exec AND notification_owner = :owner",
+                        ExpressionAttributeValues={":rejected": "REJECTED", ":exec": execution_id, ":owner": owner},
+                    )
+                except Exception as mark_error:
+                    print(f"[WARN] Không ghi được trạng thái REJECTED: doc_id={document_id}, "
+                          f"lỗi={type(mark_error).__name__}")
+            return {
+                "status": "FAILED_TO_SEND",
+                "error_code": err_code,
+                "error_message": err_msg
             }
-        )
+        except (EndpointConnectionError, ReadTimeoutError, ConnectionClosedError) as err:
+            if table is None:
+                raise
+            print(f"[WARN] Không xác định được kết quả gửi email: doc_id={document_id}, lỗi={err}")
+            return {"status": "UNKNOWN_DELIVERY", "document_id": document_id}
+
         msg_id = response.get("MessageId", "mock-message-id")
+        if table is not None:
+            try:
+                table.update_item(
+                    Key=key,
+                    UpdateExpression="SET notification_message_id = :id, notification_state = :sent",
+                    ConditionExpression="notification_execution = :exec AND notification_owner = :owner",
+                    ExpressionAttributeValues={
+                        ":id": msg_id, ":exec": execution_id, ":owner": owner, ":sent": "SENT",
+                    },
+                )
+            except Exception as err:
+                print(f"[WARN] Không thể lưu MessageId cho doc_id={document_id}: {err}")
         print(f"[INFO] Gửi email thành công tới {recipient}, MessageId: {msg_id}")
         return {
             "status": "SENT",
             "message_id": msg_id,
             "recipient": recipient
         }
-    except ClientError as err:
-        err_code = err.response["Error"]["Code"]
-        err_msg = err.response["Error"]["Message"]
-        print(f"[WARN] Lỗi khi gọi Amazon SES ({err_code}): {err_msg}. Nuốt lỗi bảo vệ pipeline.")
-        return {
-            "status": "FAILED_TO_SEND",
-            "error_code": err_code,
-            "error_message": err_msg
-        }
+    except NotificationRetryableError:
+        raise
     except Exception as err:
         print(f"[WARN] Ngoại lệ bất ngờ khi xử lý gửi thông báo: {err}. Nuốt lỗi bảo vệ pipeline.")
         return {

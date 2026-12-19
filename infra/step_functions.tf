@@ -33,4 +33,8 @@ resource "aws_sfn_state_machine" "pipeline" {
   name       = "${local.name_prefix}-pipeline-orchestrator"
   role_arn   = local.workflow_role_arn
   definition = var.vi_ocr_image_digest == null ? jsonencode(local.textract_only) : jsonencode(local.pipeline)
+
+  tracing_configuration {
+    enabled = var.enable_xray
+  }
 }

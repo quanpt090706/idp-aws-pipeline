@@ -2,7 +2,7 @@ name: TV1 Frontend (CI)
 
 on:
   push:
-    branches: ['feature/**']
+    branches: ['**']
     paths:
       - 'frontend/**'
       - '.github/workflows/tv1-frontend-check.yml'

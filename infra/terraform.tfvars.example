@@ -21,6 +21,10 @@ lab_role_arn      = ""
 workflow_role_arn = ""
 textract_role_arn = ""
 
+# Khi dùng AWS Academy, thay hai giá trị tương ứng ở trên và điền ID tài khoản.
+# use_lab_role = true
+# lab_role_arn = "arn:aws:iam::<account-id>:role/LabRole"
+
 # Dưới ngưỡng này hoặc có warning thì kết quả được gắn NEEDS_REVIEW.
 confidence_threshold = 80
 
@@ -28,7 +32,13 @@ confidence_threshold = 80
 log_retention_days = 7
 
 # Email đã verify trong SES, dùng cho cả sender và recipient chung.
-notification_email = "your-verified-email@gmail.com"
+notification_email = "ban@example.com"
+
+# Email nhận cảnh báo vận hành. Cần xác nhận đăng ký qua email do SNS gửi.
+# alert_email = "ban@example.com"
+
+# X-Ray Active tracing mặc định tắt. Bật khi cần theo dõi Lambda và Step Functions.
+# enable_xray = true
 
 aws_profile = "idp-dev"
 

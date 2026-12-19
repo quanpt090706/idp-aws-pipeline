@@ -1,9 +1,9 @@
-"""Verify all eight comparison runs and summarize counts and CPU measurements."""
+"""Verify OCR comparison runs and summarize counts or before/after timings."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
-
-from benchmark import read_json, score_sample, summarize
+from statistics import median
 
 ROOT = Path("tests/samples/ocr/benchmark_vi")
 OUT = ROOT / "comparison"
@@ -12,7 +12,74 @@ NAMES = {"paddle": "PP-OCRv5 Latin", "seq2seq": "VietOCR Seq2Seq",
 FIELDS = ["vendor_name", "invoice_date", "total_amount", "currency", "invoice_number"]
 
 
-def main():
+def compare_runs(before, after):
+    old, new = before["samples"], after["samples"]
+    if not old and not new:
+        raise ValueError("Both runs have an empty sample list")
+    missing_after = [key for key in old if key not in new]
+    missing_before = [key for key in new if key not in old]
+    missing_sha = [f"{label}/{key}" for label, rows in (("before", old), ("after", new))
+                   for key, row in rows.items() if not row.get("input_sha256")]
+    changed = [key for key in old if key in new and old[key].get("input_sha256")
+               and new[key].get("input_sha256") and old[key]["input_sha256"] != new[key]["input_sha256"]]
+    errors = []
+    if missing_after:
+        errors.append("missing from after: " + ", ".join(missing_after))
+    if missing_before:
+        errors.append("missing from before: " + ", ".join(missing_before))
+    if missing_sha:
+        errors.append("missing input SHA-256: " + ", ".join(missing_sha))
+    if changed:
+        errors.append("changed input SHA-256: " + ", ".join(changed))
+    if not missing_before and not missing_after and list(old) != list(new):
+        errors.append(f"sample order differs: before {list(old)}, after {list(new)}")
+    if errors:
+        raise ValueError("Incompatible runs: " + "; ".join(errors))
+
+    def timings(row):
+        first = row["first_call"]
+        cold = first.get("total_ms")
+        if cold is None:
+            cold = first["import_ms"] + first["model_load_ms"] + first["recognition_ms"]
+        return cold, median(row["warm_ms"]) if row["warm_ms"] else None
+
+    def format_times(before_ms, after_ms):
+        before_text = f"{before_ms:.2f}" if before_ms is not None else "n/a"
+        after_text = f"{after_ms:.2f}" if after_ms is not None else "n/a"
+        if before_ms is None or after_ms is None:
+            return f"{before_text} | {after_text} | n/a | n/a"
+        delta = after_ms - before_ms
+        percent = f"{delta / before_ms:+.2%}" if before_ms else "n/a"
+        return f"{before_text} | {after_text} | {delta:+.2f} | {percent}"
+
+    table = [
+        f"Before build {before.get('build_id', 'unknown')} → after build {after.get('build_id', 'unknown')}",
+        "| Sample | Cold before (ms) | Cold after (ms) | Cold Δ (ms) | Cold Δ (%) | "
+        "Warm before (ms) | Warm after (ms) | Warm Δ (ms) | Warm Δ (%) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    cold_before, cold_after, warm_before, warm_after = [], [], [], []
+    for key in old:
+        old_cold, old_warm = timings(old[key])
+        new_cold, new_warm = timings(new[key])
+        cold_before.append(old_cold)
+        cold_after.append(new_cold)
+        if old_warm is not None and new_warm is not None:
+            warm_before.append(old_warm)
+            warm_after.append(new_warm)
+        table.append(f"| {key} | {format_times(old_cold, new_cold)} | {format_times(old_warm, new_warm)} |")
+    cold = format_times(median(cold_before), median(cold_after))
+    warm = format_times(median(warm_before), median(warm_after)) if warm_before else format_times(None, None)
+    table.append(f"| Median | {cold} | {warm} |")
+    return "\n".join(table)
+
+
+def legacy_report():
+    if __package__:
+        from .benchmark import read_json, score_sample, summarize
+    else:
+        from benchmark import read_json, score_sample, summarize
+
     refs = [ROOT / name for name in ("ground_truth.json", "real_ground_truth.json", "hard_case.json")]
     hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in refs}
     samples = [sample for p in refs for sample in read_json(p)["samples"]]
@@ -75,6 +142,24 @@ def main():
         "", *handwriting, "",
     ])
     (OUT / "report.md").write_text("\n".join(table), encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--after", type=Path)
+    args = parser.parse_args()
+    if args.before is None and args.after is None:
+        legacy_report()
+        return
+    if args.before is None or args.after is None:
+        parser.error("--before and --after must be supplied together")
+    try:
+        before = json.loads(args.before.read_text(encoding="utf-8"))
+        after = json.loads(args.after.read_text(encoding="utf-8"))
+        print(compare_runs(before, after))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -9,6 +10,7 @@ from PIL import Image
 
 MODELS = Path(".tools/vi")
 DET = "PP-OCRv5_mobile_det"
+LOAD_STATS = {"model_load_ms": 0}
 
 
 def preprocess(image):
@@ -46,15 +48,22 @@ def crop_line(image, box):
 
 
 @lru_cache(maxsize=1)
-def make_reader(name="transformer", threads=2):
+def load_runtime():
     from paddleocr import TextDetection
     import torch
     import yaml
     from vietocr.tool.predictor import Predictor
 
+    return TextDetection, torch, yaml, Predictor
+
+
+@lru_cache(maxsize=1)
+def make_reader(name="transformer", threads=2):
+    start = perf_counter()
+    TextDetection, torch, yaml, Predictor = load_runtime()
     torch.set_num_threads(threads)
-    config = yaml.safe_load((MODELS / "base.yml").read_text())
-    config.update(yaml.safe_load((MODELS / f"vgg-{name}.yml").read_text()))
+    config = yaml.safe_load((MODELS / "base.yml").read_text(encoding="utf-8"))
+    config.update(yaml.safe_load((MODELS / f"vgg-{name}.yml").read_text(encoding="utf-8")))
     config.update(device="cpu", weights=str(MODELS / f"vgg_{name}.pth"))
     config["cnn"]["pretrained"] = False
     reader = Predictor(config)
@@ -87,4 +96,5 @@ def make_reader(name="transformer", threads=2):
             for text, box, score in zip(texts, boxes, scores, strict=True)
         ]
 
+    LOAD_STATS["model_load_ms"] = (perf_counter() - start) * 1000
     return vietocr

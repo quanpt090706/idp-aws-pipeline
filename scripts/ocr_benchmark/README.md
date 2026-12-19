@@ -90,3 +90,67 @@ sau khi thay đổi parser để dùng lại kết quả OCR.
 
 Kết quả nằm ở `tests/samples/ocr/benchmark_vi/parser/{report.md,parsed.json}`.
 Ngày số trong mẫu giả lập dùng DMY. Mẫu viết tay được gắn cờ thủ công.
+
+## Benchmark trước/sau tối ưu
+
+Chuẩn bị model như các bước trên. Từ gốc repo, giữ image của bản gốc với tag
+`idp-vi-ocr:before`. Nếu chưa có image gốc, build từ mã nguồn trước tối ưu.
+
+```bash
+docker build --platform linux/amd64 --provenance=false \
+  -f lambdas/vi_ocr/Dockerfile -t idp-vi-ocr:before .
+```
+
+Sinh bộ mẫu một lần rồi dùng cùng các tệp đó cho cả hai image. Chạy lệnh build
+`idp-vi-ocr:after` sau khi đã áp dụng thay đổi tối ưu.
+
+```bash
+corpus="$PWD/tests/samples/ocr/benchmark_vi"
+.venv/bin/python scripts/ocr_benchmark/generate.py --seed 20261216 --per-group 1 --output "$corpus"
+mkdir -p "$corpus/runs"
+
+docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
+  --tmpfs /tmp:rw,size=512m --cpus 2 --memory 4g \
+  -e "IMAGE_DIGEST=$(docker image inspect --format '{{.Id}}' idp-vi-ocr:before)" \
+  -v "$PWD/scripts/ocr_benchmark/container_smoke.py:/smoke.py:ro" \
+  -v "$corpus:/samples:ro" -v "$corpus/runs:/runs" \
+  --entrypoint python idp-vi-ocr:before /smoke.py /samples --repeats 3 --output /runs/before.json
+
+docker build --platform linux/amd64 --provenance=false \
+  -f lambdas/vi_ocr/Dockerfile -t idp-vi-ocr:after .
+
+docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
+  --tmpfs /tmp:rw,size=512m --cpus 2 --memory 4g \
+  -e "IMAGE_DIGEST=$(docker image inspect --format '{{.Id}}' idp-vi-ocr:after)" \
+  -v "$PWD/scripts/ocr_benchmark/container_smoke.py:/smoke.py:ro" \
+  -v "$corpus:/samples:ro" -v "$corpus/runs:/runs" \
+  --entrypoint python idp-vi-ocr:after /smoke.py /samples --repeats 3 --output /runs/after.json
+
+.venv/bin/python scripts/ocr_benchmark/comparison_report.py \
+  --before "$corpus/runs/before.json" --after "$corpus/runs/after.json"
+```
+
+`container_smoke.py` tự khởi động tiến trình Python mới cho lượt đầu của từng
+mẫu. Các lượt `--repeats` dùng cùng byte đầu vào trong tiến trình đó. Bản ghi
+lưu SHA-256 của dữ liệu thực sự gửi vào OCR, kể cả PDF được bọc từ ảnh scan,
+cùng với ID image, số CPU, phiên bản Python và cấu hình luồng OMP/MKL.
+
+Script dùng số đo từng giai đoạn của Lambda khi có. Với image cũ, script đo
+thời gian import handler và engine, thời gian khởi tạo reader (gồm import
+phụ thuộc trong hàm này), và phần còn lại của lượt đọc. Để so sánh hai image,
+Cold dùng tổng thời gian import handler và lượt đọc đầu theo đồng hồ. Warm
+dùng trung vị thời gian các lượt đọc lặp của từng mẫu. Dòng Median lấy trung
+vị theo mẫu, và delta được tính bằng số sau trừ số trước.
+
+Có thể chấm lại parser trên các trang OCR đã lưu.
+
+```bash
+.venv/bin/python -m scripts.ocr_benchmark.evaluate_parser \
+  --run "$corpus/runs/after.json" --manifest "$corpus/ground_truth.json"
+```
+
+AUTO suy luận thứ tự ngày từ văn bản OCR theo chính sách của Lambda. Cột
+Known DMY dùng thứ tự đã biết của bộ mẫu giả lập. Mẫu có cờ `expected_review`
+hoặc `handwritten`, ngày in cần xác nhận theo tham chiếu, và PDF đọc lớp chữ
+được báo cáo riêng. Mẫu số từng trường gồm các mẫu có đáp án được in. Mẫu số
+khớp đồng thời chỉ gồm mẫu có đáp án cho cả ba trường.

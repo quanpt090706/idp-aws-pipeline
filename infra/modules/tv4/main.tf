@@ -3,6 +3,25 @@ locals {
   notification_lambda_arn = var.notification_lambda_arn != "" ? var.notification_lambda_arn : (
     var.create_notification_lambda ? aws_lambda_function.notification[0].arn : ""
   )
+  pipeline = jsondecode(templatefile("${path.module}/../../step_functions/state_machine.asl.json", {
+    DOCUMENTS_TABLE_NAME    = local.documents_table_name
+    START_JOB_LAMBDA_ARN    = var.start_job_lambda_arn
+    NOTIFICATION_LAMBDA_ARN = local.notification_lambda_arn
+    VI_OCR_LAMBDA_ARN       = var.vi_ocr_lambda_arn
+  }))
+  # Giống stack root: chưa có Lambda OCR tiếng Việt thì hóa đơn đi thẳng Textract.
+  textract_only = merge(local.pipeline, {
+    States = merge({
+      for name, state in local.pipeline.States : name => state
+      if !contains(["InspectInvoice", "RouteInvoice"], name)
+      }, {
+      RouteByDocumentType = merge(local.pipeline.States.RouteByDocumentType, {
+        Choices = [for rule in local.pipeline.States.RouteByDocumentType.Choices :
+          merge(rule, { Next = rule.Next == "InspectInvoice" ? "WaitForTextractInvoiceAnalysis" : rule.Next })
+        ]
+      })
+    })
+  })
 }
 
 data "archive_file" "notification" {
@@ -39,7 +58,7 @@ resource "aws_lambda_function" "notification" {
       DOCUMENTS_TABLE         = local.documents_table_name
       SENDER_EMAIL            = var.sender_email
       DEMO_NOTIFICATION_EMAIL = var.demo_notification_email
-      AWS_REGION              = var.region
+      # AWS_REGION là biến dành riêng: Lambda tự đặt, khai báo ở đây làm CreateFunction bị từ chối.
     }
   }
   tags = var.tags
@@ -50,11 +69,7 @@ resource "aws_sfn_state_machine" "pipeline" {
   role_arn = var.workflow_role_arn
   type     = "STANDARD"
 
-  definition = templatefile("${path.module}/../../step_functions/state_machine.asl.json", {
-    DOCUMENTS_TABLE_NAME    = local.documents_table_name
-    START_JOB_LAMBDA_ARN    = var.start_job_lambda_arn
-    NOTIFICATION_LAMBDA_ARN = local.notification_lambda_arn
-  })
+  definition = var.vi_ocr_lambda_arn == "" ? jsonencode(local.textract_only) : jsonencode(local.pipeline)
 
   tags = var.tags
 }

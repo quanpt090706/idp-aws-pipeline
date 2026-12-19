@@ -595,6 +595,48 @@ footer {
   gap: 10px;
   margin: 20px 0;
 }
+.waiting-detail {
+  display: grid;
+  gap: 6px;
+}
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.review-preview {
+  padding: 14px;
+  border: 1px solid #e8ede8;
+  border-radius: 10px;
+}
+.review-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.review-preview-heading h3 { margin: 0; }
+.review-preview-media iframe,
+.review-preview-media img {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: #f3f6f1;
+}
+.review-preview-media iframe { height: clamp(320px, 65vh, 680px); }
+.review-preview-media img {
+  max-height: 65vh;
+  object-fit: contain;
+}
+@media (min-width: 900px) {
+  .review-layout.with-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr); }
+  .review-preview { position: sticky; top: 16px; }
+  .review-layout.with-preview .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .review-editor, .ocr-original {
   margin-top: 24px;
   border-top: 1px solid #dae2da;

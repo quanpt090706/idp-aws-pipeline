@@ -19,7 +19,6 @@ from .common import (
 
 SUMMARY_TYPE_MAP = {
     "VENDOR_NAME": "vendor_name",
-    "RECEIVER_NAME": "vendor_name",
     "INVOICE_RECEIPT_ID": "invoice_number",
     "INVOICE_NUMBER": "invoice_number",
     "INVOICE_RECEIPT_DATE": "invoice_date",
@@ -149,14 +148,19 @@ def parse_invoice(
                 currency_hints.append(str(currency_code))
 
         for group in document.get("LineItemGroups", []):
-            for line_item in group.get("LineItems", []):
+            for row_number, line_item in enumerate(group.get("LineItems", []), start=1):
                 item, confidence, item_warnings = _parse_line_item(line_item)
-                for warning in item_warnings:
-                    warning["field"] = warning["field"].replace("items[]", f"items[{len(extracted['items'])}]")
-                warnings.extend(item_warnings)
-                if item is not None:
+                if item is None:
+                    for warning in item_warnings:
+                        warning["field"] = "items"
+                        warning["source_row"] = row_number
+                else:
+                    item_index = len(extracted["items"])
+                    for warning in item_warnings:
+                        warning["field"] = warning["field"].replace("items[]", f"items[{item_index}]")
                     extracted["items"].append(item)
                     item_confidences.append(confidence)
+                warnings.extend(item_warnings)
 
     if not extracted["currency"]:
         extracted["currency"] = detect_currency(*currency_hints)
@@ -181,6 +185,8 @@ def parse_invoice(
 
 def _summary_field_name(summary_field: dict[str, Any]) -> str | None:
     field_type = str((summary_field.get("Type") or {}).get("Text") or "").upper()
+    if field_type.startswith("RECEIVER_"):
+        return None
     if field_type in SUMMARY_TYPE_MAP:
         return SUMMARY_TYPE_MAP[field_type]
 

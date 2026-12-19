@@ -9,6 +9,16 @@ variable "vi_ocr_image_digest" {
   }
 }
 
+variable "vi_ocr_memory_mb" {
+  type        = number
+  default     = 3008
+  description = "Bộ nhớ Lambda OCR tiếng Việt (MB). CPU tăng theo bộ nhớ; đổi giá trị này khi benchmark lần chạy lạnh."
+  validation {
+    condition     = var.vi_ocr_memory_mb >= 2048 && var.vi_ocr_memory_mb <= 10240
+    error_message = "vi_ocr_memory_mb phải trong khoảng 2048 đến 10240."
+  }
+}
+
 resource "aws_ecr_repository" "vi_ocr" {
   name                 = "${local.name_prefix}-vi-ocr"
   image_tag_mutability = "IMMUTABLE"
@@ -25,8 +35,17 @@ resource "aws_lambda_function" "vi_ocr" {
   image_uri     = "${aws_ecr_repository.vi_ocr.repository_url}@${var.vi_ocr_image_digest}"
   architectures = ["x86_64"]
   role          = local.lambda_role_arn
-  memory_size   = 3008
+  memory_size   = var.vi_ocr_memory_mb
   timeout       = 300
+
+  logging_config {
+    log_format = "Text"
+    log_group  = aws_cloudwatch_log_group.lambda["vi-ocr"].name
+  }
+
+  tracing_config {
+    mode = var.enable_xray ? "Active" : "PassThrough"
+  }
 
   environment {
     variables = {
