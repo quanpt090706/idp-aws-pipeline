@@ -111,11 +111,37 @@ resource "aws_sns_topic_subscription" "devops_alerts_email" {
 
 # 5. Lỗi runtime của các Lambda chưa có alarm riêng
 locals {
-  lambda_error_alarms = {
+  lambda_error_alarms = merge({
     "workflow-starter" = aws_lambda_function.workflow_starter.function_name
     "start-job"        = aws_lambda_function.start_job.function_name
     "document-api"     = aws_lambda_function.document_api.function_name
+    "notification"     = aws_lambda_function.notification.function_name
+  }, var.vi_ocr_image_digest == null ? {} : { "vi-ocr" = aws_lambda_function.vi_ocr[0].function_name })
+}
+
+resource "aws_cloudwatch_log_metric_filter" "notification_delivery" {
+  name           = "${local.name_prefix}-notification-delivery"
+  log_group_name = aws_cloudwatch_log_group.lambda["notification"].name
+  pattern        = "{ $.event = \"notification_delivery_issue\" }"
+
+  metric_transformation {
+    name      = "DeliveryIssues"
+    namespace = "${local.name_prefix}/Notification"
+    value     = "1"
   }
+}
+
+resource "aws_cloudwatch_metric_alarm" "notification_delivery" {
+  alarm_name          = "${local.name_prefix}-notification-delivery"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = aws_cloudwatch_log_metric_filter.notification_delivery.metric_transformation[0].name
+  namespace           = aws_cloudwatch_log_metric_filter.notification_delivery.metric_transformation[0].namespace
+  period              = 60
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.devops_alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "lambda_errors" {

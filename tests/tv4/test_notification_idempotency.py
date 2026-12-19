@@ -72,6 +72,7 @@ def test_notification_replay_sends_once(aws, event, status):
     assert row["notification_execution"] == EXECUTION_ID
     assert row["notification_status"] == status
     assert row["notification_claimed_at"]
+    assert row["notification_state"] == "SENT"
     assert row["notification_message_id"] == sent["message_id"] == messages[0].id
 
 
@@ -297,7 +298,7 @@ def test_connection_error_during_claim_is_retried_and_sends_once(aws, event, mon
     assert handler.lambda_handler(event)["status"] == "SENT"
     assert handler.lambda_handler(event)["status"] == "SKIPPED_DUPLICATE"
     assert len(messages) == 1
-    assert table.get_item(Key=KEY)["Item"]["notification_state"] == "SENDING"
+    assert table.get_item(Key=KEY)["Item"]["notification_state"] == "SENT"
 
 
 def test_phase_two_lost_response_is_confirmed_by_owner_and_sends_once(aws, event, monkeypatch):
@@ -330,7 +331,7 @@ def test_phase_two_lost_response_is_confirmed_by_owner_and_sends_once(aws, event
     assert handler.lambda_handler(event, context)["status"] == "SENT"
     assert len(messages) == 1
     row = table.get_item(Key=KEY)["Item"]
-    assert (row["notification_state"], row["notification_owner"]) == ("SENDING", "req-1")
+    assert (row["notification_state"], row["notification_owner"]) == ("SENT", "req-1")
     assert row["notification_message_id"]
     assert handler.lambda_handler(event, SimpleNamespace(aws_request_id="req-2"))["status"] == "SKIPPED_DUPLICATE"
     assert len(messages) == 1

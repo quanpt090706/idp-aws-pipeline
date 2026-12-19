@@ -16,6 +16,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 import boto3
+from botocore.exceptions import ClientError
 
 try:  # Package import for local tests.
     from .parsers import parse_invoice, parse_transcript
@@ -58,14 +59,13 @@ def _process_notification(
         LOGGER.info("Skipping duplicate Textract callback job_id=%s", job_id)
         return {"job_id": job_id, "status": "ALREADY_COMPLETED"}
 
-    task_token = _required_text(callback, "task_token")
+    _required_text(callback, "task_token")
     document_id = _required_text(callback, "document_id")
 
     if textract_status not in SUCCESS_STATUSES:
         cause = str(notification.get("StatusMessage") or textract_status)
-        _send_failure(task_token, cause)
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, "FAILED", None
+        _deliver_callback(
+            settings["job_callbacks_table"], job_id, callback, "FAILED", None, cause=cause
         )
         LOGGER.warning(
             "Textract job failed document_id=%s job_id=%s status=%s",
@@ -109,32 +109,20 @@ def _process_notification(
         if len(output_json.encode("utf-8")) > MAX_CALLBACK_BYTES:
             raise RuntimeError("Normalized callback exceeds the safe payload size.")
 
-        _client("stepfunctions").send_task_success(
-            taskToken=task_token,
-            output=output_json,
-        )
     except Exception as error:
         LOGGER.exception(
             "Failed to process Textract result document_id=%s job_id=%s",
             document_id,
             job_id,
         )
-        _send_failure(task_token, str(error))
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, "FAILED", None
+        _deliver_callback(
+            settings["job_callbacks_table"], job_id, callback, "FAILED", None, cause=str(error)
         )
         return {"job_id": job_id, "status": "FAILED"}
 
-    try:
-        _mark_completed(
-            settings["job_callbacks_table"], job_id, result_status, result_key
-        )
-    except Exception:
-        LOGGER.exception(
-            "Failed to mark Textract callback completed after sending success document_id=%s job_id=%s",
-            document_id,
-            job_id,
-        )
+    _deliver_callback(
+        settings["job_callbacks_table"], job_id, callback, result_status, result_key, output=output_json
+    )
     LOGGER.info(
         "Completed Textract callback document_id=%s job_id=%s status=%s",
         document_id,
@@ -355,12 +343,44 @@ def _store_raw_result(
     )
 
 
-def _send_failure(task_token: str, cause: str) -> None:
-    _client("stepfunctions").send_task_failure(
-        taskToken=task_token,
-        error="TextractExecutionError",
-        cause=(cause or "Textract processing failed.")[:1_000],
-    )
+def _deliver_callback(
+    table: str, job_id: str, callback: dict[str, Any], status: str, result_key: str | None,
+    *, output: str | None = None, cause: str = "",
+) -> None:
+    """Retry a stale token once if StartJob replaced it for this same job."""
+    client = _client("stepfunctions")
+    token = _required_text(callback, "task_token")
+
+    def send(current_token: str) -> None:
+        if output is not None:
+            client.send_task_success(taskToken=current_token, output=output)
+        else:
+            client.send_task_failure(
+                taskToken=current_token, error="TextractExecutionError",
+                cause=(cause or "Textract processing failed.")[:1_000],
+            )
+
+    try:
+        send(token)
+    except ClientError as error:
+        if error.response["Error"]["Code"] not in {"TaskTimedOut", "InvalidToken", "TaskDoesNotExist"}:
+            raise
+        current = _load_callback(table, job_id)
+        if current.get("callback_status") == "COMPLETED":
+            return
+        if any(current.get(k) != callback.get(k) for k in ("user_id", "document_id", "document_type", "attempt")):
+            raise
+        replacement = _required_text(current, "task_token")
+        if replacement == token:
+            raise
+        token = replacement
+        send(token)
+
+    # Once Step Functions accepted the callback, never send the opposite outcome.
+    try:
+        _mark_completed(table, job_id, status, result_key, token)
+    except Exception:
+        LOGGER.exception("Failed to mark Textract callback completed job_id=%s", job_id)
 
 
 def _mark_completed(
@@ -368,8 +388,10 @@ def _mark_completed(
     job_id: str,
     status: str,
     result_key: str | None,
+    token: str,
 ) -> None:
     values: dict[str, dict[str, str]] = {
+        ":token": {"S": token},
         ":callback_status": {"S": "COMPLETED"},
         ":result_status": {"S": status},
         ":completed_at": {"S": datetime.now(timezone.utc).isoformat()},
@@ -385,6 +407,7 @@ def _mark_completed(
         TableName=table_name,
         Key={"job_id": {"S": job_id}},
         UpdateExpression=expression,
+        ConditionExpression="task_token = :token",
         ExpressionAttributeValues=values,
     )
 

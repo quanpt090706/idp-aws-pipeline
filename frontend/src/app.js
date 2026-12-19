@@ -104,9 +104,17 @@ function renderList(documents, append = false) {
   byId("documents-empty").hidden = list.children.length > 0;
 }
 
-async function loadDocuments(append = false, signal) {
+async function loadDocuments(append = false, signal, latest) {
   const page = await api.list(append ? nextCursor : null);
   if (signal?.aborted) return;
+  // The list index may lag the strongly consistent detail or confirmation response.
+  if (latest) {
+    const index = page.documents.findIndex(item => item.document_id === latest.document_id);
+    const listed = page.documents[index];
+    if (listed && (listed.review_version || 0) <= (latest.review_version || 0)) {
+      page.documents[index] = latest;
+    }
+  }
   renderList(page.documents, append);
   nextCursor = page.next_cursor;
   byId("more-button").hidden = !nextCursor;
@@ -260,7 +268,7 @@ function renderReview(doc, content) {
           renderDetail(updated);
           content.scrollIntoView({ block: "start" });
         }
-        loadDocuments().catch(handleError);
+        loadDocuments(false, undefined, updated).catch(handleError);
       }, error => {
         if (error.status === 401) handleError(error);
         return friendlyError(error);
@@ -404,7 +412,7 @@ async function selectDocument(id) {
     if (doc) renderDetail(doc, startedAt);
     if (doc && TERMINAL.has(doc.status)) {
       clearTimers();
-      try { await loadDocuments(false, signal); }
+      try { await loadDocuments(false, signal, doc); }
       catch (error) { if (!signal.aborted) handleError(error); }
       return;
     }

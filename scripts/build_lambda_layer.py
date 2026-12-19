@@ -48,6 +48,7 @@ def write_archive(stage: Path, target: Path) -> None:
 
 
 def build(output: Path = OUTPUT) -> dict:
+    requirements_hash = hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aws-sdk-layer-") as stage_name:
         stage = Path(stage_name)
@@ -63,6 +64,7 @@ def build(output: Path = OUTPUT) -> dict:
         "runtime": "python3.12",
         "architecture": "x86_64",
         "requirements": REQUIREMENTS.relative_to(ROOT).as_posix(),
+        "requirements_sha256": requirements_hash,
         "file": output.relative_to(ROOT).as_posix() if output.is_relative_to(ROOT) else str(output),
         "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
         "bytes": output.stat().st_size,

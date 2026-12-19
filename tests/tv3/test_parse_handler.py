@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 
 from lambdas.parse import handler
 
@@ -247,6 +248,41 @@ def test_failed_textract_job_resumes_failure_branch(monkeypatch):
     failure = clients["stepfunctions"].failure_calls[0]
     assert failure["taskToken"] == "secret-task-token"
     assert failure["error"] == "TextractExecutionError"
+
+
+@pytest.mark.parametrize("status", ["SUCCEEDED", "FAILED"])
+def test_retry_rotates_token_during_callback(monkeypatch, status):
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[load_invoice_textract()])
+    calls = []
+
+    def rotate(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            clients["dynamodb"].item = dynamodb_item(task_token="replacement")
+            raise ClientError({"Error": {"Code": "TaskTimedOut"}}, "SendTask")
+
+    method = "send_task_success" if status == "SUCCEEDED" else "send_task_failure"
+    monkeypatch.setattr(clients["stepfunctions"], method, rotate)
+    handler.lambda_handler(sns_event(status=status), None)
+    assert calls == [calls[0], {**calls[0], "taskToken": "replacement"}]
+    assert calls[0]["taskToken"] == "secret-task-token"
+    update = clients["dynamodb"].update_calls[-1]
+    assert update["ConditionExpression"] == "task_token = :token"
+    assert update["ExpressionAttributeValues"][":token"] == {"S": "replacement"}
+    assert clients["stepfunctions"].failure_calls == []
+
+
+def test_callback_does_not_redirect_to_another_document(monkeypatch):
+    clients = install_clients(monkeypatch, item=dynamodb_item(), pages=[load_invoice_textract()])
+
+    def rotate(**kwargs):
+        clients["dynamodb"].item = dynamodb_item(task_token="other", document_id="other")
+        raise ClientError({"Error": {"Code": "InvalidToken"}}, "SendTaskSuccess")
+
+    monkeypatch.setattr(clients["stepfunctions"], "send_task_success", rotate)
+    with pytest.raises(ClientError, match="InvalidToken"):
+        handler.lambda_handler(sns_event(), None)
+    assert clients["stepfunctions"].failure_calls == []
 
 
 def test_duplicate_completed_callback_is_ignored(monkeypatch):

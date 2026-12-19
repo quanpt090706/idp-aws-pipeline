@@ -11,6 +11,7 @@
 
 locals {
   aws_sdk_layer_zip = "${path.module}/build/aws-sdk-layer.zip"
+  aws_sdk_manifest  = try(jsondecode(file("${path.module}/build/aws-sdk-layer.manifest.json")), {})
 }
 
 resource "aws_lambda_layer_version" "aws_sdk" {
@@ -23,8 +24,12 @@ resource "aws_lambda_layer_version" "aws_sdk" {
 
   lifecycle {
     precondition {
-      condition     = fileexists(local.aws_sdk_layer_zip)
-      error_message = "Thiếu infra/build/aws-sdk-layer.zip. Chạy: python scripts/build_lambda_layer.py"
+      condition = try(
+        local.aws_sdk_manifest.requirements_sha256 == filesha256("${path.module}/../lambdas/aws-sdk-layer/requirements.txt") &&
+        local.aws_sdk_manifest.sha256 == filesha256(local.aws_sdk_layer_zip),
+        false
+      )
+      error_message = "Lambda Layer thiếu hoặc khác phiên bản dependency. Chạy python scripts/build_lambda_layer.py trước khi plan."
     }
   }
 }

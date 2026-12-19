@@ -28,8 +28,12 @@ USER_FRIENDLY_ERRORS = {
 
 # Khởi tạo boto3 client ở module level để tái dùng HTTP connection (Keep-Alive) giữa các lần invoke
 _AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
+# Leave time in the 30s invocation for the claim and the final DynamoDB write.
+# Step Functions owns retries for known rejections.
+_NO_RETRY = {"total_max_attempts": 1, "mode": "standard"}
+_DDB_CONFIG = Config(connect_timeout=1, read_timeout=2, retries=_NO_RETRY)
 ses_client = boto3.client(
-    "ses", region_name=_AWS_REGION, config=Config(retries={"total_max_attempts": 1, "mode": "standard"})
+    "ses", region_name=_AWS_REGION, config=Config(connect_timeout=2, read_timeout=6, retries=_NO_RETRY)
 )
 # SES trả các mã này khi chưa nhận yêu cầu: chắc chắn mail chưa đi, nhả giữ chỗ rồi thử lại.
 RETRYABLE_SES_ERRORS = {"Throttling", "ThrottlingException", "TooManyRequestsException"}
@@ -72,7 +76,7 @@ def get_recipient_email(
     table_name = os.environ.get("DOCUMENTS_TABLE")
     if table_name and user_id and document_id:
         try:
-            dynamodb = boto3.resource("dynamodb", region_name=_AWS_REGION)
+            dynamodb = boto3.resource("dynamodb", region_name=_AWS_REGION, config=_DDB_CONFIG)
             table = dynamodb.Table(table_name)
             resp = table.get_item(Key={"PK": f"USER#{user_id}", "SK": f"DOC#{document_id}"})
             item = resp.get("Item")
@@ -339,7 +343,8 @@ def _claim(table: Any, key: Dict[str, str], execution_id: str, status: Optional[
             Key=key,
             UpdateExpression=(
                 "SET notification_execution = :exec, notification_status = :status, "
-                "notification_claimed_at = :now, notification_state = :claimed"
+                "notification_claimed_at = :now, notification_state = :claimed "
+                "REMOVE notification_message_id, notification_owner"
             ),
             ConditionExpression=(
                 "sfn_execution_id = :exec AND #s = :status AND "
@@ -421,6 +426,13 @@ def _release_claim(table: Any, key: Dict[str, str], execution_id: str, owner: st
 
 
 def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
+    result = _notify(event, context)
+    if result["status"] in {"UNKNOWN_DELIVERY", "FAILED_TO_SEND", "ERROR", "SKIPPED_NO_RECIPIENT"}:
+        print(json.dumps({"event": "notification_delivery_issue", "status": result["status"]}))
+    return result
+
+
+def _notify(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
     Handler gửi email qua Amazon SES.
     Chỉ ném NotificationRetryableError để Step Functions thử lại khi SES từ chối tạm thời.
@@ -446,7 +458,7 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
         table_name = os.environ.get("DOCUMENTS_TABLE")
         execution_id = event.get("execution_id")
         if table_name and execution_id and user_id and document_id:
-            table = boto3.resource("dynamodb", region_name=_AWS_REGION).Table(table_name)
+            table = boto3.resource("dynamodb", region_name=_AWS_REGION, config=_DDB_CONFIG).Table(table_name)
             key = {"PK": f"USER#{user_id}", "SK": f"DOC#{document_id}"}
             status = _notification_status(event)
             owner = getattr(context, "aws_request_id", None) or str(uuid.uuid4())
@@ -521,9 +533,11 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
             try:
                 table.update_item(
                     Key=key,
-                    UpdateExpression="SET notification_message_id = :id",
-                    ConditionExpression="notification_execution = :exec",
-                    ExpressionAttributeValues={":id": msg_id, ":exec": execution_id},
+                    UpdateExpression="SET notification_message_id = :id, notification_state = :sent",
+                    ConditionExpression="notification_execution = :exec AND notification_owner = :owner",
+                    ExpressionAttributeValues={
+                        ":id": msg_id, ":exec": execution_id, ":owner": owner, ":sent": "SENT",
+                    },
                 )
             except Exception as err:
                 print(f"[WARN] Không thể lưu MessageId cho doc_id={document_id}: {err}")

@@ -78,7 +78,7 @@ run "personal_account_defaults" {
     error_message = "tv2_config.expected_account_id phải lấy từ caller identity."
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.lambda_errors) == 3 && aws_cloudwatch_metric_alarm.processing_queue_age.threshold == 300
+    condition     = contains(keys(aws_cloudwatch_metric_alarm.lambda_errors), "notification") && aws_cloudwatch_metric_alarm.processing_queue_age.threshold == 300
     error_message = "Thiếu alarm Lambda errors hoặc alarm tuổi message."
   }
   assert {
@@ -174,6 +174,10 @@ run "vi_ocr_enabled" {
     vi_ocr_memory_mb    = 4096
   }
 
+  assert {
+    condition     = contains(keys(aws_cloudwatch_metric_alarm.lambda_errors), "vi-ocr")
+    error_message = "VietOCR cần alarm khi có image."
+  }
   assert {
     condition     = aws_lambda_function.vi_ocr[0].memory_size == 4096 && aws_lambda_function.vi_ocr[0].timeout == 300
     error_message = "vi_ocr_memory_mb phải được áp dụng cho Lambda OCR."

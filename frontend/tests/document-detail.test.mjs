@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { documentMessage, elapsedText, formatNumber, nextPollDelay, previewKind, waitingStage } from "../src/format.js";
+import { documentMessage, elapsedText, formatNumber, nextPollDelay, previewKind, STATUS_LABELS, waitingStage } from "../src/format.js";
 import { MockApi } from "../src/mock.js";
 
 test("poll delays start at three seconds and cap at fifteen seconds", () => {
@@ -217,6 +217,15 @@ test("polling retries 503, 429 and network errors, updates waiting text and stop
   assert.match(content.textContent, /Kết quả tự động/);
   assert.doesNotMatch(content.textContent, /Đã chờ/);
   assert.equal(clock.count(), 0);
+});
+
+test("an older list response does not undo the terminal document status", async t => {
+  const doc = { document_id: "a", file_name: "invoice.pdf", status: "PROCESSING" };
+  const { select, byId } = await openApp(t, [doc], () => detailResponse(doc, "SUCCEEDED"));
+  await select(0);
+  const list = byId("documents-list").textContent;
+  assert.match(list, new RegExp(STATUS_LABELS.SUCCEEDED));
+  assert.doesNotMatch(list, new RegExp(STATUS_LABELS.PROCESSING));
 });
 
 test("polling stops on 404 and retries via the inline button", async t => {

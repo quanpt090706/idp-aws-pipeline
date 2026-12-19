@@ -360,6 +360,10 @@ Phụ trách chính: TV1. Hỗ trợ hạ tầng: TV5. Hỗ trợ dữ liệu: T
 
 Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của mình.
 
+Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký triển khai dev](docs/tv5/DEV_HISTORY.md).
+
+- [ ] TV4 xác nhận kết quả nghiệm thu workflow và email theo [hợp đồng TV4](docs/tv4/CONTRACT.md).
+
 - [ ] Tách IAM role theo từng Lambda/dịch vụ.
 - [ ] Không sử dụng quyền rộng không cần thiết.
 - [ ] S3 Upload, Results và Frontend đúng chính sách public/private.
