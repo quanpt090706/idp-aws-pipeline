@@ -139,12 +139,25 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException",
-            "Textract.ThrottlingException"
+            "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "ProvisionedThroughputExceededException",
+            "LimitExceededException",
+            "InternalServerError"
+          ],
+          "Comment": "Lambda StartJob báo lỗi Textract bằng đúng tên lớp boto3, không có tiền tố Textract. ClientRequestToken giữ nguyên nên retry không tạo job OCR thứ hai.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [
@@ -181,12 +194,25 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException",
-            "Textract.ThrottlingException"
+            "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2.0
+        },
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "ProvisionedThroughputExceededException",
+            "LimitExceededException",
+            "InternalServerError"
+          ],
+          "Comment": "Lambda StartJob báo lỗi Textract bằng đúng tên lớp boto3, không có tiền tố Textract. ClientRequestToken giữ nguyên nên retry không tạo job OCR thứ hai.",
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0,
+          "MaxDelaySeconds": 60,
+          "JitterStrategy": "FULL"
         }
       ],
       "Catch": [

@@ -180,6 +180,12 @@ resource "aws_iam_role_policy" "document_api" {
         Resource = aws_dynamodb_table.documents.arn
       },
       {
+        # GET /documents đọc GSI-user-created để sắp theo created_at giảm dần.
+        Effect   = "Allow"
+        Action   = "dynamodb:Query"
+        Resource = "${aws_dynamodb_table.documents.arn}/index/GSI-user-created"
+      },
+      {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${aws_s3_bucket.upload.arn}/uploads/*"
@@ -196,6 +202,17 @@ resource "aws_lambda_function" "document_api" {
   runtime          = "python3.12"
   role             = var.use_lab_role ? local.lambda_role_arn : aws_iam_role.document_api[0].arn
   timeout          = 15
+  layers           = [aws_lambda_layer_version.aws_sdk.arn]
+
+  logging_config {
+    log_format = "Text"
+    log_group  = aws_cloudwatch_log_group.lambda["document-api"].name
+  }
+
+  tracing_config {
+    mode = var.enable_xray ? "Active" : "PassThrough"
+  }
+
   environment {
     variables = {
       DOCUMENTS_TABLE = aws_dynamodb_table.documents.name

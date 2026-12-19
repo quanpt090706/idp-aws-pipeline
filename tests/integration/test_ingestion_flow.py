@@ -35,7 +35,8 @@ def test_upload_validate_sqs_starter_standard_workflow(count, leading_dot):
             definition=json.dumps({"StartAt": "Accept", "States": {"Accept": {"Type": "Pass", "End": True}}}),
             roleArn="arn:aws:iam::123456789012:role/test-role",
         )["stateMachineArn"]
-        deps = handler.Dependencies(Settings("Documents", queue_url, upload_bucket=bucket), s3, sqs, DocumentRepository(table))
+        settings = Settings("Documents", queue_url, upload_bucket=bucket, queue_delay_seconds=0)
+        deps = handler.Dependencies(settings, s3, sqs, DocumentRepository(table))
         starter = app.Dependencies(table, sfn, machine_arn, bucket)
         formats = [("pdf", PDF_BYTES), ("jpg", JPG_BYTES), ("png", PNG_BYTES)]
         for i in range(count):

@@ -1,7 +1,7 @@
 # THEO DÕI TIẾN ĐỘ ĐỒ ÁN
 
 > Cập nhật lần đầu: 06/11/2026
-> Tài liệu chi tiết: [`output.md`](output.md) và [`task-breakdown.md`](task-breakdown.md)
+> Tài liệu chi tiết gồm [kế hoạch tổng thể](<đọc đi mấy tk bu đà.md>) và [README.md](README.md).
 
 File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn thành một công việc phải cập nhật checklist tương ứng.
 
@@ -25,11 +25,11 @@ File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn th
 
 | Mã | Họ tên/GitHub | Vai trò             | Trạng thái hiện tại |
 | --- | --------------- | -------------------- | ----------------------- |
-| TV1 | Chưa điền    | Frontend & Auth      | Đã có mã/test local trên PR #4 và #5; chờ review, merge và kiểm thử AWS |
-| TV2 | Chưa điền    | Ingestion & Queue    | Đã có mã/test local; chờ AWS Academy và PR/merge |
-| TV3 | Chưa điền    | Core OCR / AI        | Parser đã merge; hai handler Giai đoạn 4 đã code/test local, chờ PR và AWS `dev` |
-| TV4 | Chưa điền    | Data & Orchestration | Chưa bắt đầu        |
-| TV5 | Chưa điền    | DevOps & Infra       | Chưa bắt đầu        |
+| TV1 | Chưa điền    | Frontend & Auth      | Mã đã merge vào `main` qua PR #4 và #5, chưa kiểm thử trên AWS. |
+| TV2 | Chưa điền    | Ingestion & Queue    | Mã đã merge vào `main` qua các commit `19eef25` và `4948c24`, chưa kiểm thử trên AWS. |
+| TV3 | Chưa điền    | Core OCR / AI        | Mã đã merge vào `main` qua PR #7 và #8, chưa kiểm thử trên AWS. |
+| TV4 | Chưa điền    | Data & Orchestration | Mã state machine và Lambda Notification đã merge vào `main`, chưa kiểm thử trên AWS. |
+| TV5 | Chưa điền    | DevOps & Infra       | Mã đã merge vào `main` qua PR #10 và #11, chưa kiểm thử trên AWS. |
 
 ---
 
@@ -383,6 +383,12 @@ Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của
 
 ## 12. Giai đoạn 8 — Cả nhóm kiểm thử và demo
 
+> Kiểm thử local ngày 18/12/2026 trên nhánh `thach/system-hardening` (Windows,
+> Python 3.12): `pytest` 405 passed và 23 subtests, frontend 12 tests passed,
+> `terraform test` ở `infra/` 6 passed và ở `infra/tv2-dev/` 5 passed,
+> `terraform fmt -check` và `validate` sạch. Đây chỉ là kiểm thử local với moto
+> và mock provider; các ô dưới đây vẫn để `[ ]` cho tới khi chạy trên AWS thật.
+
 ### Luồng chính
 
 - [ ] Hóa đơn rõ → `SUCCEEDED` và hiển thị đúng.
@@ -474,7 +480,7 @@ Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của
 
 | Ngày | Thành viên | Task/Giai đoạn | Vấn đề               | Cần ai hỗ trợ | Trạng thái |
 | ----- | ------------ | ---------------- | ----------------------- | ---------------- | ------------ |
-| —    | —           | —               | Chưa ghi nhận blocker | —               | —           |
+| 18/12/2026 | Cả nhóm | Smoke test toàn hệ thống | Chưa có tài khoản/lab AWS đủ quyền để chạy smoke test toàn hệ thống | TV5 | Đang mở |
 
 ---
 

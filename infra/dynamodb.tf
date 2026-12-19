@@ -55,6 +55,14 @@ resource "aws_dynamodb_table" "documents" {
     projection_type = "ALL"
   }
 
+  # GSI-user-created: liệt kê tài liệu của từng người dùng theo thời gian tạo.
+  global_secondary_index {
+    name            = "GSI-user-created"
+    hash_key        = "PK"
+    range_key       = "created_at"
+    projection_type = "ALL"
+  }
+
   # PITR: khôi phục bảng về thời điểm trước khi bị ghi/xóa nhầm.
   point_in_time_recovery {
     enabled = true

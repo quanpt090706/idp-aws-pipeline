@@ -121,7 +121,7 @@ def process_object(obj: S3Object, deps: Dependencies, request_id: str) -> str:
             metric("DocumentRejected", Reason=result.reason)
         return REJECTED if changed else DUPLICATE
 
-    # 5) Hợp lệ: GỬI SQS TRƯỚC...
+    # 5) Hợp lệ: GỬI SQS TRƯỚC, trì hoãn giao message để Validate có thời gian cập nhật QUEUED.
     content_type = rules.content_type_for(parsed.file_name)
     message = messages.build_message(
         document_id=parsed.document_id,
@@ -138,6 +138,7 @@ def process_object(obj: S3Object, deps: Dependencies, request_id: str) -> str:
     )
     deps.sqs.send_message(
         QueueUrl=cfg.queue_url,
+        DelaySeconds=cfg.queue_delay_seconds,
         MessageBody=messages.to_json(message),
         MessageAttributes={
             "document_type": {"DataType": "String", "StringValue": message["document_type"]},
