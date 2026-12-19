@@ -29,7 +29,7 @@ File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn th
 | TV2 | Chưa điền    | Ingestion & Queue    | Mã đã merge vào `main` qua các commit `19eef25` và `4948c24`, chưa kiểm thử trên AWS. |
 | TV3 | Chưa điền    | Core OCR / AI        | Mã đã merge vào `main` qua PR #7 và #8, chưa kiểm thử trên AWS. |
 | TV4 | Chưa điền    | Data & Orchestration | Mã state machine và Lambda Notification đã merge vào `main`, chưa kiểm thử trên AWS. |
-| TV5 | Chưa điền    | DevOps & Infra       | Mã đã merge vào `main` qua PR #10 và #11, chưa kiểm thử trên AWS. |
+| TV5 | Quân | DevOps & Infra | Đã triển khai bản `138cacd` lên AWS dev và xác minh cấu hình ngày 19/12. Xem [nhật ký dev](docs/tv5/DEV_HISTORY.md). |
 
 ---
 
@@ -368,13 +368,13 @@ Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký 
 - [ ] Không sử dụng quyền rộng không cần thiết.
 - [ ] S3 Upload, Results và Frontend đúng chính sách public/private.
 - [ ] Bật mã hóa lưu trữ.
-- [ ] Cấu hình log retention.
+- [x] Cấu hình log retention.
 - [ ] Log có `document_id` và `request_id`.
 - [ ] Log không chứa token, presigned URL, task token hoặc PII.
 - [ ] Tạo CloudWatch Dashboard.
-- [ ] Tạo alarm cho Lambda errors.
-- [ ] Tạo alarm cho SQS message chờ quá lâu.
-- [ ] Tạo alarm khi DLQ có message.
+- [x] Tạo alarm cho Lambda errors.
+- [x] Tạo alarm cho SQS message chờ quá lâu.
+- [x] Tạo alarm khi DLQ có message.
 - [ ] Tạo alarm khi Step Functions thất bại/timeout.
 - [ ] Cấu hình X-Ray nếu thuộc phạm vi đã chốt.
 - [ ] Tạo CI chạy lint, unit test, build và Terraform checks.
@@ -484,7 +484,7 @@ Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký 
 
 | Ngày | Thành viên | Task/Giai đoạn | Vấn đề               | Cần ai hỗ trợ | Trạng thái |
 | ----- | ------------ | ---------------- | ----------------------- | ---------------- | ------------ |
-| 18/12/2026 | Cả nhóm | Smoke test toàn hệ thống | Chưa có tài khoản/lab AWS đủ quyền để chạy smoke test toàn hệ thống | TV5 | Đang mở |
+| 19/12/2026 | Cả nhóm | Nghiệm thu bản mới trên dev | Hạ tầng sẵn sàng. Cần thống nhất thời điểm và chi phí 2 lượt Textract. | TV4, TV5 | Chờ nhóm chốt |
 
 ---
 

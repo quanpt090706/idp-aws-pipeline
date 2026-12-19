@@ -1,5 +1,7 @@
 # Hoàn thiện kế hoạch TV1–TV4 trước khi deploy lần cuối
 
+> Bản bàn giao trước triển khai, lưu theo thời điểm viết PR. Xem [nhật ký TV5 ngày 19/12](../tv5/DEV_HISTORY.md) để biết phiên bản đang chạy trên dev và phần cần nghiệm thu.
+
 Nhánh `thach/plan-tv-completion` vào `main`.
 
 PR này làm hết phần code trong danh sách việc của TV1 đến TV4 và đưa lại 7 commit đã bị revert ở `47fcba0`.

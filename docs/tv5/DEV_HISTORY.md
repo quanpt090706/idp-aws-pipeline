@@ -25,8 +25,18 @@ Nhánh `feature/tv5-dev-integration` xuất phát từ `main` tại `47fcba0`. C
 - [x] Container chạy thành công trên 4 mẫu giả lập ở 2 CPU và 3.008 MiB, gồm PDF có chữ, PDF scan và ảnh.
 - [x] Đối chiếu dev tại Singapore. Validate đã được TV2 cập nhật trực tiếp lên 256 MiB. Hộp thư SES dùng chung đã xác minh. Hai bước gửi email đang thiếu `execution_id` trước triển khai.
 
+### Kết quả triển khai ngày 19/12
+
+- [x] GitHub Actions đạt 4/4 trên `853a4cf` và sau merge trên `138cacd`. Xem [Python](https://github.com/quanpt090706/idp-aws-pipeline/actions/runs/50450938805), [frontend](https://github.com/quanpt090706/idp-aws-pipeline/actions/runs/50450938622) và [Terraform](https://github.com/quanpt090706/idp-aws-pipeline/actions/runs/50450938613).
+- [x] AWS xác thực định nghĩa Step Functions. Terraform áp dụng bản dev tại `ap-southeast-1` với 18 tài nguyên mới, 11 cập nhật, 0 xóa. Đợt tiếp theo thêm 1 đăng ký email SNS đã xác nhận. Plan cuối khớp hạ tầng thực tế.
+- [x] Đã đối chiếu 6 ZIP Lambda, Layer và image VietOCR với AWS. Validate 256 MiB, VietOCR 3.008 MiB. Image ECR `integration-853a4cf` có digest `sha256:e5f0a1b9c2ad41c34f7b5be08405a00a50a10e68fd6fa4ea55519265df7bf9fa`.
+- [x] Hai bước gửi email đều truyền `$$.Execution.Id`. IAM cho phép Notification đọc, cập nhật Documents và gửi SES. Địa chỉ thử đã xác minh. CloudWatch có alarm cho VietOCR, Notification và lỗi gửi thư.
+- [x] `GSI-user-created` đã ACTIVE. Truy vấn Lambda trực tiếp với mã người dùng giả lập trả 200 và danh sách rỗng. API công khai trả 401 khi thiếu đăng nhập. Đã đối chiếu 9 file trên [CloudFront dev](https://d3ejv0fp7mayab.cloudfront.net) với build live.
+- [x] S3 trả tên quy tắc `Prefix`, fixture cũ dùng `prefix`. Công cụ preflight chấp nhận cả hai cách viết, vẫn yêu cầu duy nhất tiền tố `uploads/`. Sau sửa đạt 18/18 kiểm tra AWS và 610 test Python cùng 25 subtest.
+- [x] Đã tích hợp hai cập nhật tài liệu còn lại ở `3f9cea9` qua `768b469`. [Bản bàn giao TV2](../tv2/PR_PLAN_TV.md) mô tả trạng thái trước triển khai.
+
 ### Nghiệm thu TV4
 
-- [ ] Dùng một hóa đơn và một bảng điểm tiếng Anh đã ẩn danh, mỗi tệp một trang và một lượt Textract. Ghi thời điểm, trạng thái workflow và kết quả đối chiếu S3, DynamoDB, SES.
+- [ ] Nhóm chốt thời điểm và chi phí trước khi dùng một hóa đơn và một bảng điểm tiếng Anh đã ẩn danh, mỗi tệp một trang và một lượt Textract. Ghi thời điểm, trạng thái workflow và kết quả đối chiếu S3, DynamoDB, SES.
 - [ ] Kiểm tra thư thực nhận trong hộp thư thử của nhóm. Đối chiếu `notification_execution`, `notification_state` và `notification_message_id`. Khi phát lại cùng sự kiện, xác nhận không phát sinh thêm thư.
 - [ ] Dùng sự kiện lỗi mô phỏng để kiểm tra nhánh thất bại. Ghi bằng chứng đã ẩn danh và tránh đưa task token, URL ký hoặc email cá nhân vào Git.

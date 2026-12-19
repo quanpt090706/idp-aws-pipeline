@@ -98,8 +98,11 @@ def environment():
     return cfg, session, clients
 
 
-def test_matching_environment_passes(environment):
-    cfg, session, _ = environment
+@pytest.mark.parametrize("rule_name", ["prefix", "Prefix"])
+def test_matching_environment_passes(environment, rule_name):
+    cfg, session, clients = environment
+    notification = clients["s3"].get_bucket_notification_configuration.return_value["LambdaFunctionConfigurations"][0]
+    notification["Filter"]["Key"]["FilterRules"][0]["Name"] = rule_name
     results = preflight.check_environment(cfg, session)
     assert all(check["passed"] for check in results), results
 

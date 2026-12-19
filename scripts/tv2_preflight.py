@@ -105,8 +105,10 @@ def check_environment(config, session):
     check("s3_notification", any(
         notification["LambdaFunctionArn"] == validate["FunctionArn"]
         and "s3:ObjectCreated:*" in notification["Events"]
-        and notification.get("Filter", {}).get("Key", {}).get("FilterRules", [])
-        == [{"Name": "prefix", "Value": "uploads/"}]
+        and notification.get("Filter", {}).get("Key", {}).get("FilterRules", []) in (
+            [{"Name": "prefix", "Value": "uploads/"}],
+            [{"Name": "Prefix", "Value": "uploads/"}],
+        )
         for notification in notifications.get("LambdaFunctionConfigurations", [])
     ))
     async_config = lam.get_function_event_invoke_config(FunctionName=config["validate_function_name"])
