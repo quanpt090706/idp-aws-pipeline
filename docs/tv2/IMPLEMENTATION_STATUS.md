@@ -66,9 +66,28 @@ Chỉ chạy các ca bị từ chối để không gọi Textract. Mỗi ca tạ
 hai lượt gọi, 97 MB ở sáu lượt còn lại. Hai lượt cao khớp với số ca có nạp pypdf (corrupt, encrypted), chưa đối chiếu
 từng request. Mức 128 MB cũ thấp hơn số đo này.
 
-Chưa chạy trên AWS: file hợp lệ đi tiếp vào Textract (tốn phí), retry/DLQ bằng fault injection, sự kiện S3 trùng.
-Sự kiện trùng, retry và DLQ có test Moto trong `tests/integration/test_ingestion_resilience.py`; test này dùng state
-machine chỉ có state `Pass` nên chỉ chứng minh tới bước khởi động workflow.
+### Sự kiện trùng, retry và DLQ
+
+Chạy `scripts/tv2_live_resilience.py` (commit `b525693`) trên cùng stack, trưa 19/12/2026. Ba ca không gọi Textract hay
+VietOCR. Code Starter đang deploy giống `lambdas/workflow-starter/app.py` trong repo.
+
+| Ca | Kết quả trên AWS |
+|---|---|
+| S3 event trùng: upload cùng một PDF hỏng hai lần vào cùng key | Lần đầu `document_rejected`, lần hai log `duplicate_event`. Bản ghi không đổi, không có execution. |
+| SQS message trùng: gửi lại hai message của một tài liệu đã xử lý xong | Starter log `outcome=DUPLICATE` cả hai lần. Bản ghi, `startDate` và trạng thái execution không đổi. |
+| Message lỗi: tài liệu không có bản ghi | Starter báo `NotReadyError` 3 lần, cách nhau 180 giây, rồi message vào DLQ với body nguyên vẹn. Không có execution. |
+
+Sau lượt chạy cả ba hàng đợi đều trống; dữ liệu thử đã xóa.
+
+Hai điểm khác giữa stack đang chạy và nhánh này:
+
+- `maxReceiveCount` đang deploy là 3 (giá trị trong `main`), nhánh này đặt 5. Cần `terraform apply` để đổi.
+- Topic cảnh báo `devops-cloudwatch-alerts` chưa có người đăng ký nên alarm không gửi tới ai. Nhánh này có biến
+  `alert_email` để tạo đăng ký.
+
+Chưa chạy trên AWS: file hợp lệ đi tiếp vào OCR (tốn phí), redrive từ DLQ, gọi Validate đồng thời. Redrive và gọi đồng
+thời có test Moto trong `tests/integration/test_ingestion_resilience.py`; test này dùng state machine chỉ có state
+`Pass` nên chỉ chứng minh tới bước khởi động workflow.
 
 ## Trạng thái từng bước
 
