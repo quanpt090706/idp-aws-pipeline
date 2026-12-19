@@ -62,7 +62,10 @@ def _rows(page: list[dict[str, Any]]) -> Iterable[list[Cell]]:
 SELLER = re.compile(r"^(?:ten (?:don vi )?nguoi ban|(?:ten )?don vi ban(?: hang)?|nguoi ban(?: hang)?|nha cung cap)\b")
 SELLER_METADATA = re.compile(r"^(?:ma so thue|mst|dia chi|(?:so )?dien thoai|so tai khoan|fax|e-?mail)\b")
 BUSINESS = re.compile(r"^(?:cong ty|doanh nghiep|cua hang|ho kinh doanh|dai ly|trung tam|sieu thi|nha hang|nha sach)\b")
-NUMBER = re.compile(r"^(?:so hoa don|so hd|ma hoa don|so:)\s*[:#]?\s*([a-z0-9./-]*\d[a-z0-9./-]*)$")
+NUMBER = re.compile(
+    r"^(?:so hoa don|so hd|ma hoa don|so(?=\s*(?::|\(no\.?\))))"
+    r"\s*(?:\((?:invoice (?:no\.?|number)|no\.?)\))?\s*[:#]?\s*([a-z0-9./-]*\d[a-z0-9./-]*)$"
+)
 HEADER_ID = re.compile(r"[A-Z]{2,10}[-.][A-Z0-9]*\d[A-Z0-9]*")
 DATE = re.compile(r"^ngay(?: lap(?: hoa don)?| hoa don| phat hanh| ban)?\s*:?\s*(?=(?:ngay )?\d)")
 MONEY_LABEL = re.compile(
@@ -75,6 +78,11 @@ MONEY_LABEL = re.compile(
 UNIT = re.compile(r"^\s*\((VN[ĐD]|USD|EUR|đồng|đ|₫|\$|€)\)", re.I)
 CURRENCY = re.compile(r"VN[ĐD]|USD|EUR|đồng|đ|₫|\$|€", re.I)
 AMOUNT = re.compile(r"-?\d+(?:[., ]\d{3})*(?:[.,]\d{1,2})?")
+BILINGUAL_MONEY = {
+    "subtotal": re.compile(r"^\((?:sub\s?total|total before tax|total amount before tax)\)", re.I),
+    "tax_amount": re.compile(r"^\((?:vat|vat amount|tax amount)\)", re.I),
+    "total_amount": re.compile(r"^\((?:total payment|total amount|total amount payable|amount due)\)", re.I),
+}
 
 
 def _amount(text: str) -> tuple[int | float | None, str | None]:
@@ -102,6 +110,9 @@ def _money_field(row: list[Cell], text: str, label: str) -> tuple[str, str, bool
     match = MONEY_LABEL.match(label)
     if match:
         raw = text[match.end():].lstrip(" :=")
+        translation = BILINGUAL_MONEY[match.lastgroup].match(raw)
+        if translation:
+            raw = raw[translation.end():].lstrip(" :=")
         unit = UNIT.match(raw)
         if unit:
             raw = unit[1] + " " + raw[unit.end():].lstrip(" :=")
@@ -143,11 +154,16 @@ def _seller(rows: list[list[Cell]], index: int) -> tuple[str, float | None] | No
     label = _fold(first.text)
     seller = SELLER.match(label)
     if seller:
-        value = first.text[seller.end():].lstrip(" :-")
+        def seller_value(text: str) -> str:
+            return re.sub(r"^\(seller(?: name)?\)\s*[:\-]?\s*", "", text, flags=re.I).lstrip(" :-")
+
+        value = seller_value(first.text[seller.end():].lstrip(" :-"))
         if value:
             return value, first.score
-        if len(row) > 1:
-            return row[1].text, row[1].score
+        for cell in row[1:]:
+            value = seller_value(cell.text)
+            if value and not SELLER_METADATA.match(_fold(value)):
+                return value, cell.score
 
     business = BUSINESS.match(label) if index < 5 else None
     if business and business.end() < len(first.text):

@@ -61,6 +61,29 @@ def test_invoice_vi_multiline_vendor_and_inline_values():
     assert _result_status(parse_invoice_vi(raw, handwritten=True)) == "NEEDS_REVIEW"
 
 
+@pytest.mark.parametrize("seller_row", [
+    ("Đơn vị bán hàng (Seller):", "Công ty Ví dụ"),
+    ("Đơn vị bán hàng", "(Seller):", "Công ty Ví dụ"),
+])
+def test_invoice_vi_reads_bilingual_labels(seller_row):
+    raw = {"pages": [page(
+        seller_row,
+        ("Số (No.):", "00000790"),
+        ("Ngày lập: 28/05/2025",),
+        ("Người mua (Buyer):", "Công ty Bên Mua"),
+        ("Tổng cộng tiền thanh toán (Total payment):", "2.166.480 VND"),
+    )]}
+
+    result = parse_invoice_vi(raw)
+    fields = result["extracted"]
+    assert fields["vendor_name"] == "Công ty Ví dụ"
+    assert fields["invoice_number"] == "00000790"
+    assert fields["invoice_date"] == "2025-05-28"
+    assert fields["total_amount"] == 2166480
+    assert fields["currency"] == "VND"
+    assert result["warnings"] == []
+
+
 @pytest.mark.parametrize("metadata", [
     "Mã số thuế 0123456789", "Ma so thue 0123456789", "MST 0123456789",
     "Địa chỉ 12 Lê Lợi", "Dia chi 12 Le Loi", "Điện thoại 0123456789",

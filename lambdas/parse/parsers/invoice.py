@@ -143,7 +143,8 @@ def parse_invoice(
                 extracted[field_name] = normalized_value
             field_confidences[field_name] = confidence
             currency_hints.append(raw_value)
-            currency_code = value_detection.get("Currency", {}).get("Code")
+            currency = summary_field.get("Currency") or value_detection.get("Currency") or {}
+            currency_code = currency.get("Code")
             if currency_code:
                 currency_hints.append(str(currency_code))
 
