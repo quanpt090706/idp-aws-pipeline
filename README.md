@@ -9,7 +9,8 @@ Hệ thống bóc tách hóa đơn / bảng điểm thông minh trên AWS - serv
 ## Tài liệu làm việc
 
 - [Theo dõi tiến độ](PROGRESS.md)
-- [Kế hoạch tổng thể](<đọc đi mấy tk bu đà.md>)
+- [Kế hoạch tổng thể](docs/ke-hoach-tong-the.md)
+- [TV3: chạy OCR và benchmark tại máy](docs/local-ocr.md)
 - [TV2: chạy local, AWS Academy và bàn giao](docs/tv2/README.md)
 - [TV2: đối chiếu Bước 0–13](docs/tv2/IMPLEMENTATION_STATUS.md)
 

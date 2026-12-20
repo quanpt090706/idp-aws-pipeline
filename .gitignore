@@ -46,3 +46,4 @@ tests/samples/
 
 # TV3 local
 .local-ocr/
+/outputs/

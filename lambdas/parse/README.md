@@ -34,11 +34,12 @@ hoặc chữ số là quy tắc thử nghiệm. Kết quả còn cần đối ch
 thật, nhất là trang chứa cả chữ lẫn ảnh scan. Công cụ này chạy local và chỉ
 đánh dấu trang cần OCR.
 
-## Output contract tạm thời
+## Hợp đồng kết quả
 
 Parser trả object gồm `document_type`, `confidence`, `warnings` và `extracted` theo
-data contract trong `docs/personal/output.md`. Trường không tìm thấy là `null`; parser
-không bịa giá trị. Warning là object có tối thiểu `code`, `field`, `message`.
+schema của [hóa đơn](schemas/invoice-result.schema.json) hoặc
+[bảng điểm](schemas/transcript-result.schema.json). Trường không tìm thấy là
+`null`. Warning là object có tối thiểu `code`, `field`, `message`.
 
 Ngày hóa đơn hợp lệ được lưu dưới dạng `YYYY-MM-DD`. Khi ngày số có hai
 cách hiểu, parser trả `AMBIGUOUS_DATE` kèm chuỗi gốc và các giá trị có thể
