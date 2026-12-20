@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:ocr": "node scripts/dev-ocr.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs"
   }

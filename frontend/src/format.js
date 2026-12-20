@@ -56,7 +56,7 @@ export function previewKind(fileName) {
 export function safePreviewUrl(url, mode) {
   if (typeof url !== "string") return null;
   let parsed;
-  try { parsed = new URL(url); }
+  try { parsed = new URL(url, mode === "ocr" ? globalThis.location?.origin : undefined); }
   catch { return null; }
   if (mode === "live" && parsed.protocol === "https:" && parsed.hostname.endsWith(".amazonaws.com")) {
     return parsed.href;
@@ -65,6 +65,8 @@ export function safePreviewUrl(url, mode) {
     if (parsed.protocol === "blob:" && parsed.pathname) return parsed.href;
     if (/^data:(?:image\/[a-z0-9.+-]+|application\/pdf)[;,]/i.test(parsed.href)) return parsed.href;
   }
+  if (mode === "ocr" && parsed.origin === globalThis.location?.origin
+      && /^\/local-ocr\/documents\/[a-f0-9-]{36}\/file$/.test(parsed.pathname)) return parsed.href;
   return null;
 }
 
@@ -84,6 +86,8 @@ export function validateFile(file) {
 }
 
 export function documentMessage(doc) {
+  if (doc.error_code === "TEXTRACT_CACHE_MISS") return "Chưa có kết quả Textract cho tệp này";
+  if (doc.error_code === "LOCAL_PROCESSING_ERROR") return "OCR local gặp lỗi. Xem thông tin chẩn đoán bên dưới.";
   if (doc.status === "REJECTED") return REJECT_LABELS[doc.reject_reason] || "Tệp không được chấp nhận.";
   if (doc.status === "FAILED") return "Hệ thống chưa xử lý được tài liệu. Hãy thử lại sau.";
   if (doc.confirmed_at) return "";

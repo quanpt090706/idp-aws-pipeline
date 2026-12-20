@@ -149,7 +149,7 @@ function fakeClock(t) {
 }
 
 let appId = 0;
-async function openApp(t, docs, detail, original) {
+async function openApp(t, docs, detail, original, mode = "live") {
   const clock = fakeClock(t);
   const body = new Element("body");
   const elements = new Map();
@@ -175,10 +175,14 @@ async function openApp(t, docs, detail, original) {
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    if (url === "/config.json") return Response.json({
+    if (url === "/config.json") return Response.json(mode === "ocr" ? {
+      mode, apiUrl: "/local-ocr",
+    } : {
       mode: "live", apiUrl: "https://api.example.test", cognitoDomain: "https://login.example.test", clientId: "abc123",
     });
-    const [, , id, action] = new URL(url).pathname.split("/");
+    if (mode === "ocr") assert.equal(options.headers.Authorization, undefined);
+    const path = new URL(url, "http://localhost").pathname.replace(/^\/local-ocr/, "");
+    const [, , id, action] = path.split("/");
     if (!id) return Response.json({ documents: docs });
     if (action === "original") return Response.json({ url: original(id) });
     return detail(id, options.signal);
@@ -194,6 +198,38 @@ async function openApp(t, docs, detail, original) {
 
 const detailResponse = (doc, status = doc.status) => Response.json({ document: { ...doc, status } });
 const apiError = status => Response.json({ error: "API_ERROR" }, { status });
+
+test("local OCR opens without Cognito and explains a Textract cache miss", async t => {
+  const doc = {
+    document_id: "a", file_name: "transcript.jpg", status: "FAILED",
+    ocr_engine: "TEXTRACT", measurement: "TEXTRACT_UNMEASURED",
+    error_code: "TEXTRACT_CACHE_MISS", ocr_timing: { elapsed_ms: 17 },
+  };
+  const { select, content, byId } = await openApp(t, [doc], () => detailResponse(doc), undefined, "ocr");
+  await select(0);
+  assert.match(content.textContent, /Nguồn đọc Textract Thời gian local 17 ms/);
+  assert.match(content.textContent, /Chưa có kết quả Textract cho tệp này/);
+  assert.equal(byId("logout-button").hidden, true);
+});
+
+test("local OCR shows the page, reason and amounts from both reads", async t => {
+  const doc = {
+    document_id: "a", document_type: "INVOICE", file_name: "invoice.pdf", status: "NEEDS_REVIEW",
+    ocr_engine: "PDF_TEXT", ocr_source: "PDF local", ocr_timing: { elapsed_ms: 37 },
+    extracted: { total_amount: 275, currency: "USD" },
+    verification: { records: [{
+      field: "total_amount", page: 2, reason: "Có nhiều số cạnh nhãn tổng.",
+      before: 275, reread: 225, reread_source: "TESSERACT", attempted: true, regions: [[0.1,0.7,1,0.9]],
+    }] },
+  };
+  const { select, content } = await openApp(t, [doc], () => detailResponse(doc), undefined, "ocr");
+  await select(0);
+  assert.match(content.textContent, /Nguồn đọc PDF local/);
+  assert.match(content.textContent, /Trang 2 · Tổng tiền/);
+  assert.match(content.textContent, /Có nhiều số cạnh nhãn tổng/);
+  assert.match(content.textContent, /Lượt đầu 275/);
+  assert.match(content.textContent, /Đọc lại · Tesseract 225/);
+});
 
 test("polling retries 503, 429 and network errors, updates waiting text and stops on success", async t => {
   const doc = { document_id: "a", file_name: "invoice.pdf", created_at: "2026-12-17T23:59:00Z" };

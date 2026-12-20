@@ -4,6 +4,11 @@
 !lambdas/vi_ocr/*.py
 !lambdas/vi_ocr/requirements.txt
 !lambdas/vi_ocr/models.sha256
+!lambdas/vi_ocr/Dockerfile
+!lambdas/validate/rules.py
+!lambdas/validate/requirements.txt
+!lambdas/document-api/handler.py
+!scripts/local_ocr/*.py
 !.tools/paddleocr-models/PP-OCRv5_mobile_det_infer/*
 !.tools/vi/base.yml
 !.tools/vi/vgg-transformer.yml

@@ -15,12 +15,12 @@ export class DocumentApi {
   }
 
   async request(method, path, body, signal) {
-    const token = this.getToken();
-    if (!token) throw new ApiError("SESSION_EXPIRED", 401);
+    const token = this.getToken?.();
+    if (!token && this.getToken) throw new ApiError("SESSION_EXPIRED", 401);
     const response = await this.fetch(`${this.baseUrl}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
