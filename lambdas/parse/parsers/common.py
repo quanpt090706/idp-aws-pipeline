@@ -17,7 +17,7 @@ def normalize_label(value: str | None) -> str:
 
     if not value:
         return ""
-    decomposed = unicodedata.normalize("NFD", value)
+    decomposed = unicodedata.normalize("NFD", value.lower().replace("đ", "d"))
     without_accents = "".join(
         character for character in decomposed if unicodedata.category(character) != "Mn"
     )

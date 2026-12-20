@@ -58,6 +58,23 @@ class InvoiceParserTest(unittest.TestCase):
         self.assertEqual(result["extracted"]["vendor_name"], "Demo Seller")
         self.assertEqual(result["warnings"], [])
 
+    def test_invoice_total_takes_priority_over_outstanding_balance(self) -> None:
+        fields = self.raw["ExpenseDocuments"][0]["SummaryFields"]
+        total = next(field for field in fields if field["Type"]["Text"] == "TOTAL")
+        balance = {"Type": {"Text": "AMOUNT_DUE"}, "ValueDetection": {"Text": "250 VND", "Confidence": 100}}
+        expected_total = parse_number(total["ValueDetection"]["Text"])
+        for position in (0, len(fields)):
+            with self.subTest(position=position):
+                fields.insert(position, balance)
+                result = parse_invoice(self.raw)
+                fields.pop(position)
+                self.assertEqual(result["extracted"]["total_amount"], expected_total)
+                self.assertEqual(result["warnings"], [])
+
+        fields.remove(total)
+        fields.append(balance)
+        self.assertEqual(parse_invoice(self.raw)["extracted"]["total_amount"], 250)
+
     def test_receiver_only_leaves_vendor_missing_and_requires_review(self) -> None:
         raw = load_json(FIXTURES / "textract" / "invoice_seller_and_receiver.json")
         document = raw["ExpenseDocuments"][0]

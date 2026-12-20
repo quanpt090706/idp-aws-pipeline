@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from math import isfinite
 from typing import Any
 
 from .common import (
@@ -12,7 +13,6 @@ from .common import (
     block_text,
     make_warning,
     normalize_label,
-    parse_number,
     relationship_ids,
 )
 
@@ -27,14 +27,34 @@ STUDENT_FIELD_ALIASES = {
 
 HEADER_ALIASES = {
     "code": ("ma mon", "ma hoc phan", "ma mh", "course code", "subject code"),
-    "name": ("ten mon", "ten hoc phan", "mon hoc", "course name", "subject name"),
+    "name": ("ten mon", "ten hoc phan", "mon hoc", "course name", "course title", "subject name"),
     "credits": ("tin chi", "so tc", "credits", "credit"),
-    "score": ("diem tong ket", "diem mon", "diem", "score", "numeric grade"),
+    "score": ("diem tong ket", "diem mon", "diem", "score", "numeric grade",
+              "final score", "overall score"),
     "letter_grade": ("diem chu", "xep loai", "letter grade"),
 }
 
 REQUIRED_STUDENT_FIELDS = ("student_id", "student_name")
 REQUIRED_SUBJECT_FIELDS = ("code", "name", "score")
+SUMMARY_ROWS = frozenset((
+    "gpa", "cumulative gpa", "grade point average", "total credits", "credits earned",
+    "tong tin chi", "tong so tin chi", "diem trung binh", "diem trung binh tich luy",
+))
+
+
+def _transcript_number(value: str, *, allow_scale: bool = False) -> int | float | None:
+    # A score such as 8.5/10 is 8.5. Text like "8 or 9" is not a score.
+    match = re.fullmatch(r"(\d+(?:[.,]\d+)?)(?:\s*/\s*(\d+(?:[.,]\d+)?))?", value.strip())
+    if not match:
+        return None
+    number = float(match[1].replace(",", "."))
+    if not isfinite(number):
+        return None
+    if match[2]:
+        scale = float(match[2].replace(",", "."))
+        if not allow_scale or not isfinite(scale) or scale <= 0 or number > scale:
+            return None
+    return int(number) if number.is_integer() else number
 
 
 def parse_transcript(raw_response: dict[str, Any]) -> dict[str, Any]:
@@ -58,7 +78,7 @@ def parse_transcript(raw_response: dict[str, Any]) -> dict[str, Any]:
         field_name = _match_alias(key, STUDENT_FIELD_ALIASES)
         if not field_name or confidence <= student_confidences.get(field_name, -1):
             continue
-        normalized_value: Any = parse_number(value) if field_name == "gpa" else value.strip()
+        normalized_value: Any = _transcript_number(value, allow_scale=True) if field_name == "gpa" else value.strip()
         if normalized_value in {None, ""}:
             continue
         extracted[field_name] = normalized_value
@@ -140,23 +160,18 @@ def _apply_line_fallback(
         if block.get("BlockType") != "LINE" or not block.get("Text"):
             continue
         line = str(block["Text"]).strip()
-        normalized_line = normalize_label(line)
-        for field_name, aliases in STUDENT_FIELD_ALIASES.items():
-            if extracted[field_name] is not None:
-                continue
-            matching_alias = next(
-                (alias for alias in aliases if normalized_line.startswith(alias + " ") or normalized_line == alias),
-                None,
-            )
-            if not matching_alias:
-                continue
-            parts = re.split(r"\s*[:\-]\s*", line, maxsplit=1)
-            if len(parts) != 2 or not parts[1].strip():
-                continue
-            value: Any = parse_number(parts[1]) if field_name == "gpa" else parts[1].strip()
-            if value is not None:
-                extracted[field_name] = value
-                confidences[field_name] = float(block.get("Confidence") or 0.0)
+        parts = re.split(r"\s*[:：]\s*", line, maxsplit=1)
+        if len(parts) != 2:
+            parts = re.split(r"\s*-\s*", line, maxsplit=1)
+        if len(parts) != 2 or not parts[1].strip():
+            continue
+        field_name = _match_alias(parts[0], STUDENT_FIELD_ALIASES)
+        if not field_name or extracted[field_name] is not None:
+            continue
+        value = _transcript_number(parts[1], allow_scale=True) if field_name == "gpa" else parts[1].strip()
+        if value is not None:
+            extracted[field_name] = value
+            confidences[field_name] = float(block.get("Confidence") or 0.0)
 
 
 def _extract_subjects(
@@ -172,6 +187,7 @@ def _extract_subjects(
         header_row_number, header_map = _find_header(rows)
         if header_row_number is None:
             continue
+        columns = {field: column for column, field in header_map.items()}
 
         for row_number in sorted(rows):
             if row_number <= header_row_number:
@@ -180,6 +196,10 @@ def _extract_subjects(
             if _recognized_header_count(row) >= 2:
                 continue
             if not any(text.strip() for text, _ in row.values()):
+                continue
+            code = normalize_label(row.get(columns["code"], ("", 0))[0])
+            name = normalize_label(row.get(columns["name"], ("", 0))[0])
+            if (not code and name in SUMMARY_ROWS) or (not name and code in SUMMARY_ROWS):
                 continue
 
             subject: dict[str, Any] = {
@@ -198,7 +218,7 @@ def _extract_subjects(
                     continue
                 value: Any = text.strip()
                 if field_name in {"credits", "score"}:
-                    value = parse_number(value)
+                    value = _transcript_number(value, allow_scale=field_name == "score")
                     if value is None:
                         row_warnings.append(
                             make_warning(
@@ -276,10 +296,18 @@ def _find_header(
 ) -> tuple[int | None, dict[int, str]]:
     for row_number in sorted(rows):
         header_map: dict[int, str] = {}
-        for column_number, (text, _) in rows[row_number].items():
-            field_name = _match_alias(text, HEADER_ALIASES)
-            if field_name:
+        score_column = None
+        score_priority = -1
+        for column_number, (text, _) in sorted(rows[row_number].items()):
+            field_name = _header_field(text)
+            if field_name == "score":
+                priority = _score_priority(text)
+                if priority > score_priority:
+                    score_column, score_priority = column_number, priority
+            elif field_name:
                 header_map[column_number] = field_name
+        if score_column is not None:
+            header_map[score_column] = "score"
         recognized = set(header_map.values())
         if len(recognized) >= 3 and {"code", "name", "score"}.issubset(recognized):
             return row_number, header_map
@@ -287,7 +315,25 @@ def _find_header(
 
 
 def _recognized_header_count(row: dict[int, tuple[str, float]]) -> int:
-    return sum(1 for text, _ in row.values() if _match_alias(text, HEADER_ALIASES))
+    return sum(1 for text, _ in row.values() if _header_field(text))
+
+
+def _header_field(text: str) -> str | None:
+    field = _match_alias(text, HEADER_ALIASES)
+    if field == "score" and _score_priority(text) < 0:
+        return None
+    return field
+
+
+def _score_priority(text: str) -> int:
+    label = normalize_label(text)
+    if label.startswith(("diem tong ket", "final score", "overall score")):
+        return 2
+    if label in HEADER_ALIASES["score"] or re.fullmatch(
+        r"(?:diem|diem mon|score|numeric grade) (?:he |0 )?(?:4|10|100)", label
+    ):
+        return 1
+    return -1
 
 
 def _match_alias(value: str, aliases_by_field: dict[str, tuple[str, ...]]) -> str | None:

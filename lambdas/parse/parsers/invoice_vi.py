@@ -60,28 +60,37 @@ def _rows(page: list[dict[str, Any]]) -> Iterable[list[Cell]]:
 
 
 SELLER = re.compile(r"^(?:ten (?:don vi )?nguoi ban|(?:ten )?don vi ban(?: hang)?|nguoi ban(?: hang)?|nha cung cap)\b")
-SELLER_METADATA = re.compile(r"^(?:ma so thue|mst|dia chi|(?:so )?dien thoai|so tai khoan|fax|e-?mail)\b")
-BUSINESS = re.compile(r"^(?:cong ty|doanh nghiep|cua hang|ho kinh doanh|dai ly|trung tam|sieu thi|nha hang|nha sach)\b")
-NUMBER = re.compile(
-    r"^(?:so hoa don|so hd|ma hoa don|so(?=\s*(?::|\(no\.?\))))"
-    r"\s*(?:\((?:invoice (?:no\.?|number)|no\.?)\))?\s*[:#]?\s*([a-z0-9./-]*\d[a-z0-9./-]*)$"
+SELLER_METADATA = re.compile(
+    r"^(?:ma so thue|mst|dia chi|(?:so )?dien thoai|so tai khoan|tax (?:id|code)|"
+    r"address|phone|bank account|fax|e-?mail)\b"
 )
+SELLER_TRANSLATION = re.compile(r"^\((?:seller(?: name)?|company name)\)", re.I)
+SIGNATURE = re.compile(r"^(?:ky ten|ky va ghi ro ho ten|ky ghi ro ho ten|chu ky|signature|signed by)\b")
+BUSINESS = re.compile(r"^(?:cong ty|doanh nghiep|cua hang|ho kinh doanh|dai ly|trung tam|sieu thi|nha hang|nha sach)\b")
+NUMBER_LABEL = re.compile(
+    r"\b(?:so hoa don|so hd|ma hoa don)\b(?:\s*\((?:invoice (?:no\.?|number)|no\.?)\))?"
+    r"|\bso\s*\(no\.?\)"
+)
+SHORT_NUMBER_LABEL = re.compile(r"^so:")
+NUMBER_TRANSLATION = re.compile(r"^\((?:invoice (?:no\.?|number)|no\.?)\)")
+NUMBER_VALUE = re.compile(r"[a-z0-9./-]*\d[a-z0-9./-]*")
 HEADER_ID = re.compile(r"[A-Z]{2,10}[-.][A-Z0-9]*\d[A-Z0-9]*")
+SERIAL_LABEL = re.compile(r"\b(?:ky hieu|mau so)\b")
 DATE = re.compile(r"^ngay(?: lap(?: hoa don)?| hoa don| phat hanh| ban)?\s*:?\s*(?=(?:ngay )?\d)")
 MONEY_LABEL = re.compile(
-    r"^(?P<subtotal>cong tien hang|tong tien hang|tam tinh|tong tien truoc thue)"
+    r"^(?P<subtotal>cong tien hang|tong tien hang|tam tinh|tong tien truoc thue|\(sub[ -]?total\))"
     r"|^(?P<tax_amount>(?:tien )?(?:thue(?: gtgt)?|vat)(?:\s*\d+(?:[.,]\d+)?\s*%)?)"
     r"|^(?P<total_amount>tong cong(?: tien)? thanh toan|tong tien thanh toan|tong thanh toan"
     r"|so tien phai (?:tra|thanh toan)|thanh tien thanh toan|tong tien sau thue"
-    r"|tong cong|tong tien|cong)"
+    r"|tong cong|tong tien|cong\b(?! ty\b)|\((?:grand )?total\))"
 )
 UNIT = re.compile(r"^\s*\((VN[ĐD]|USD|EUR|đồng|đ|₫|\$|€)\)", re.I)
 CURRENCY = re.compile(r"VN[ĐD]|USD|EUR|đồng|đ|₫|\$|€", re.I)
 AMOUNT = re.compile(r"-?\d+(?:[., ]\d{3})*(?:[.,]\d{1,2})?")
 BILINGUAL_MONEY = {
-    "subtotal": re.compile(r"^\((?:sub\s?total|total before tax|total amount before tax)\)", re.I),
+    "subtotal": re.compile(r"^\((?:sub[ -]?total|total before tax|total amount before tax)\)", re.I),
     "tax_amount": re.compile(r"^\((?:vat|vat amount|tax amount)\)", re.I),
-    "total_amount": re.compile(r"^\((?:total payment|total amount|total amount payable|amount due)\)", re.I),
+    "total_amount": re.compile(r"^\((?:(?:grand )?total|total payment|total amount|total amount payable|amount due)\)", re.I),
 }
 
 
@@ -154,28 +163,66 @@ def _seller(rows: list[list[Cell]], index: int) -> tuple[str, float | None] | No
     label = _fold(first.text)
     seller = SELLER.match(label)
     if seller:
-        def seller_value(text: str) -> str:
-            return re.sub(r"^\(seller(?: name)?\)\s*[:\-]?\s*", "", text, flags=re.I).lstrip(" :-")
-
-        value = seller_value(first.text[seller.end():].lstrip(" :-"))
-        if value:
-            return value, first.score
-        for cell in row[1:]:
-            value = seller_value(cell.text)
-            if value and not SELLER_METADATA.match(_fold(value)):
-                return value, cell.score
+        parts = [(first.text[seller.end():], first.score)]
+        parts.extend((cell.text, cell.score) for cell in row[1:])
+        for text, confidence in parts:
+            value = SELLER_TRANSLATION.sub("", text.lstrip(" :-"), count=1).lstrip(" :-")
+            if value:
+                return (value, confidence) if _is_seller_name(value) else None
 
     business = BUSINESS.match(label) if index < 5 else None
     if business and business.end() < len(first.text):
         return first.text, first.score
     if (seller or business) and index + 1 < len(rows):
         below = rows[index + 1][0]
-        below_label = _fold(below.text)
         if (abs(below.x - first.x) < first.height and below.y - first.y < 3 * first.height
-                and ":" not in below.text and not below_label.startswith(("hoa don", "ngay", "khach hang"))
-                and not SELLER_METADATA.match(below_label)):
+                and _is_seller_name(below.text)):
             return below.text, below.score
     return None
+
+
+def _is_seller_name(text: str) -> bool:
+    label = _fold(text)
+    return bool(
+        any(c.isalpha() for c in text) and ":" not in text
+        and not label.startswith(("hoa don", "ngay ", "khach hang", "nguoi mua", "don vi mua"))
+        and not any(pattern.match(label) for pattern in (
+            SELLER_METADATA, SELLER_TRANSLATION, SIGNATURE, SELLER, NUMBER_LABEL, SHORT_NUMBER_LABEL,
+            SERIAL_LABEL, MONEY_LABEL,
+        ))
+    )
+
+
+def _number_candidates(row: list[Cell], *, header: bool) -> tuple[list[tuple[int, str, float | None]], bool]:
+    candidates = []
+    explicit_label = False
+    serial_row = any(SERIAL_LABEL.search(_fold(cell.text)) for cell in row)
+    split_label = False
+    for index, cell in enumerate(row):
+        label = _fold(cell.text)
+        explicit = NUMBER_LABEL.search(label) if SERIAL_LABEL.match(label) else NUMBER_LABEL.match(label)
+        if split_label:
+            explicit = NUMBER_TRANSLATION.match(label)
+        split_label = False
+        if re.fullmatch(r"so\s*:?", label) and index + 1 < len(row):
+            split_label = NUMBER_TRANSLATION.match(_fold(row[index + 1].text)) is not None
+            if split_label:
+                continue
+        match = explicit or SHORT_NUMBER_LABEL.match(label)
+        if match:
+            explicit_label |= explicit is not None
+            value = cell.text[match.end():].lstrip(" :#")
+            score = cell.score
+            if not value and index + 1 < len(row):
+                adjacent = row[index + 1]
+                value = adjacent.text
+                score = min(score, adjacent.score) if score is not None and adjacent.score is not None else None
+            if NUMBER_VALUE.fullmatch(_fold(value)):
+                # A labeled invoice number outranks a plain "Số:" or an unlabeled header ID.
+                candidates.append((2 if explicit else 1, value, score))
+        elif header and not serial_row and HEADER_ID.fullmatch(cell.text):
+            candidates.append((0, cell.text, cell.score))
+    return candidates, explicit_label
 
 
 def parse_invoice_vi(
@@ -192,6 +239,8 @@ def parse_invoice_vi(
     warnings: list[dict[str, Any]] = []
     scores: dict[str, float | None] = {}
     conflicts: set[str] = set()
+    numbers: list[tuple[int, str, float | None]] = []
+    explicit_number_label = False
 
     def record(field: str, value: Any, score: float | None) -> None:
         if value is None or field in conflicts:
@@ -225,6 +274,7 @@ def parse_invoice_vi(
         rows = list(_rows(page))
         table = False
         buyer_section = False
+        after_total = False
         for index, row in enumerate(rows):
             text = " ".join(cell.text for cell in row)
             label = _fold(text)
@@ -237,6 +287,7 @@ def parse_invoice_vi(
             if money:
                 table = False
                 key, raw, approximate = money
+                after_total |= key == "total_amount"
                 if approximate:
                     warnings.append(make_warning("UNCERTAIN_LABEL", key, "Check OCR label.", raw_value=text))
                 amount, currency = _amount(raw)
@@ -269,20 +320,21 @@ def parse_invoice_vi(
                 record("currency", detect_currency(text) or ("VND" if label.endswith(" dong") else None), score)
             if label.startswith(("khach hang", "nguoi mua", "don vi mua", "ho ten nguoi mua", "ho va ten khach")):
                 buyer_section = True
-            if page_index == 0 and (not buyer_section or SELLER.match(label)):
+            if page_index == 0 and not after_total and (not buyer_section or SELLER.match(label)):
                 seller = _seller(rows, index)
                 if seller:
                     record("vendor_name", *seller)
-            number = NUMBER.fullmatch(label)
-            if number:
-                record("invoice_number", text[number.start(1):], score)
-                continue
-            for cell in row:
-                match = NUMBER.fullmatch(_fold(cell.text))
-                if match:
-                    record("invoice_number", cell.text[match.start(1):], cell.score)
-                elif index < 5 and HEADER_ID.fullmatch(cell.text):
-                    record("invoice_number", cell.text, cell.score)
+            candidates, explicit = _number_candidates(row, header=index < 5)
+            numbers.extend(candidates)
+            explicit_number_label |= explicit
+
+    priority = max((candidate[0] for candidate in numbers), default=-1)
+    if explicit_number_label and priority < 2:
+        warnings.append(make_warning("MISSING_REQUIRED_FIELD", "invoice_number", "Không đọc được số hóa đơn."))
+    else:
+        for rank, value, score in numbers:
+            if rank == priority:
+                record("invoice_number", value, score)
 
     if handwritten:
         warnings.append(make_warning("HANDWRITTEN_DOCUMENT", "document", "Verify handwritten fields."))

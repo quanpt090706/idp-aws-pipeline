@@ -64,6 +64,7 @@ def test_invoice_vi_multiline_vendor_and_inline_values():
 @pytest.mark.parametrize("seller_row", [
     ("Đơn vị bán hàng (Seller):", "Công ty Ví dụ"),
     ("Đơn vị bán hàng", "(Seller):", "Công ty Ví dụ"),
+    ("Đơn vị bán hàng (Company name):", "Công ty Ví dụ"),
 ])
 def test_invoice_vi_reads_bilingual_labels(seller_row):
     raw = {"pages": [page(
@@ -116,6 +117,67 @@ def test_invoice_vi_reads_date_and_number_from_same_row(date_and_number):
     assert result["extracted"]["invoice_date"] == "2025-12-31"
     assert result["extracted"]["invoice_number"] == "HD-001"
     assert result["warnings"] == []
+    assert _result_status(result) == "SUCCEEDED"
+
+
+@pytest.mark.parametrize("seller_row", [
+    ("Đơn vị bán hàng:", "MST:", "0101234567"),
+    ("Đơn vị bán hàng: Địa chỉ 12 Lê Lợi",),
+    ("Đơn vị bán hàng:", "Tax code", "0101234567"),
+    ("Đơn vị bán hàng:", "Địa chỉ 12 Lê Lợi"),
+    ("Đơn vị bán hàng:",),
+])
+def test_invoice_vi_does_not_read_metadata_or_invoice_number_as_seller(seller_row):
+    result = parse_invoice_vi({"pages": [page(
+        seller_row, ("Số hóa đơn 00000790",),
+        ("Ngày lập: 28/05/2025",), ("Tổng tiền: 100.000 VND",),
+    )]})
+    assert result["extracted"]["vendor_name"] is None
+    assert result["extracted"]["invoice_number"] == "00000790"
+    assert _result_status(result) == "NEEDS_REVIEW"
+
+
+@pytest.mark.parametrize("number_row", [
+    ("Ký hiệu", "AA-25E", "Số (No.):", "00000790"),
+    ("Ký hiệu: AA-25E  Số (No.): 00000790",),
+    ("Ký hiệu", "AA-25E", "Số", "(No.):", "00000790"),
+])
+def test_invoice_vi_prefers_explicit_invoice_number_over_serial_and_generic_number(number_row):
+    result = parse_invoice_vi({"pages": [page(
+        ("Đơn vị bán hàng: Công ty Ví dụ",), ("Số : 12",),
+        number_row, ("Số: 99",), ("Ngày lập: 28/05/2025",),
+        ("Tổng tiền: 100.000 VND",),
+    )]})
+    assert result["extracted"]["invoice_number"] == "00000790"
+    assert _result_status(result) == "SUCCEEDED"
+
+
+def test_invoice_vi_requires_review_when_explicit_number_has_no_value():
+    result = parse_invoice_vi({"pages": [page(
+        ("Đơn vị bán hàng: Công ty Ví dụ",), ("Số: 99",),
+        ("Ký hiệu", "AA-25E", "Số (No.):"), ("Ngày lập: 28/05/2025",),
+        ("Tổng tiền: 100.000 VND",),
+    )]})
+    assert result["extracted"]["invoice_number"] is None
+    assert [(w["code"], w["field"]) for w in result["warnings"]] == [
+        ("MISSING_REQUIRED_FIELD", "invoice_number"),
+    ]
+    assert _result_status(result) == "NEEDS_REVIEW"
+
+
+@pytest.mark.parametrize("total_label", ["Tổng cộng (Total)", "Tổng cộng (Grand total)", "(Grand total)"])
+def test_invoice_vi_reads_bilingual_totals_and_ignores_signature(total_label):
+    result = parse_invoice_vi({"pages": [page(
+        ("Đơn vị bán hàng: Công ty Ví dụ",), ("Ngày lập: 28/05/2025",),
+        ("Cộng tiền hàng (Sub-total)", "2.000.000"),
+        ("Thuế GTGT (VAT): 166.480",), (total_label, "2.166.480 VND"),
+        ("Người bán hàng (Seller):", "Ký tên"),
+        ("Người bán hàng (Seller):", "Nguyễn Văn Mẫu"),
+    )]})
+    fields = result["extracted"]
+    assert fields["vendor_name"] == "Công ty Ví dụ"
+    assert fields["subtotal"] == 2000000
+    assert fields["total_amount"] == 2166480
     assert _result_status(result) == "SUCCEEDED"
 
 

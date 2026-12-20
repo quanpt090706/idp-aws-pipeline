@@ -81,7 +81,8 @@ def test_timings_and_reader_cache(monkeypatch, capsys):
             "route": "VIETOCR", "aws_request_id": request_id, "cold_start": index == 0,
             "model_cache_hit": index == 1, "model_load_ms": 10 if index == 0 else 0,
             "runtime_import_ms": 10 if index == 0 else 0, "preprocess_ms": 20,
-            "recognition_ms": 20, "ocr_pages": 2, "render_ms": 20, "parse_ms": 0,
+            "recognition_ms": 80, "ocr_pages": 2, "render_ms": 20, "parse_ms": 0,
+            "pdf_text_ms": 10, "detection_ms": 20, "crop_ms": 0, "transcription_ms": 0,
         }
         assert result == {"route": "VIETOCR"}
 
@@ -103,7 +104,10 @@ def test_text_only_pdf_never_builds_reader(monkeypatch, capsys):
     line, = capsys.readouterr().out.splitlines()
     log = json.loads(line)
     assert log["aws_request_id"] is None
-    assert {key: log[key] for key in vi._PHASE_DEFAULTS} == vi._PHASE_DEFAULTS
+    assert log["pdf_text_ms"] >= 0
+    assert {key: log[key] for key in vi._PHASE_DEFAULTS if key != "pdf_text_ms"} == {
+        key: value for key, value in vi._PHASE_DEFAULTS.items() if key != "pdf_text_ms"
+    }
     runtime.assert_not_called()
 
 
