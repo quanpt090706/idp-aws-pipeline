@@ -1,7 +1,7 @@
 # THEO DÕI TIẾN ĐỘ ĐỒ ÁN
 
 > Cập nhật lần đầu: 06/11/2026
-> Tài liệu chi tiết gồm [kế hoạch tổng thể](<đọc đi mấy tk bu đà.md>) và [README.md](README.md).
+> Tài liệu chi tiết gồm [kế hoạch tổng thể](docs/ke-hoach-tong-the.md) và [README.md](README.md).
 
 File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn thành một công việc phải cập nhật checklist tương ứng.
 
@@ -249,6 +249,31 @@ Phụ trách chính: TV3. Hỗ trợ callback/data: TV4. Hỗ trợ quyền: TV5
 > `--confirm-dev-write`. Kết quả local: 309 Python tests + 5 subtests và 7
 > frontend tests pass, `terraform validate` thành công. Chưa chạy smoke AWS vì
 > máy hiện không có credentials/profile; ba ô AWS thật bên dưới vẫn để `[ ]`.
+>
+> Cập nhật local 19/12/2026: parser hóa đơn ưu tiên tổng hóa đơn khi Textract
+> trả cả tổng và số dư còn phải trả. Parser bảng điểm ưu tiên điểm tổng kết,
+> đọc điểm có thang và bỏ dòng tổng hợp khỏi danh sách môn. Đã thêm ca hồi
+> quy từ fixture tổng hợp. Cần đối chiếu với tài liệu thật trên dev.
+>
+> Rà soát theo góp ý TV2: bổ sung kiểm thử hồi quy cho dữ liệu MST/địa chỉ
+> bị nhầm thành bên bán, nhãn hóa đơn song ngữ, số hóa đơn cạnh ký hiệu
+> và dòng chữ ký cuối trang. Khoanh riêng ca `TOTAL_MISMATCH` tổng hợp của
+> `ENV10` với kết quả trên JSON OCR thật.
+
+> Cập nhật local 20/12/2026: thêm `npm --prefix frontend run dev:ocr` và
+> công cụ replay theo SHA-256, lập dự toán Textract, đo pha và đối chiếu từng
+> tệp. Đã thử PDF có chữ và VietOCR trên Python 3.12 đã ghim. Tiếp tục hoàn
+> thiện bộ mẫu và đo trực tiếp AWS dev theo [hướng dẫn bàn giao](docs/local-ocr.md).
+
+> Bổ sung OCR có kiểm chứng local. Đã chạy A/B đủ 105 tài liệu trong
+> `web_corpus` và lưu CSV cùng bằng chứng theo vùng. Giữ chế độ cảnh báo
+> khi đọc lại vì chưa thấy cải thiện độ chính xác trên tập giữ riêng.
+> [Hướng dẫn và báo cáo](docs/local-ocr.md).
+>
+> Báo cáo local mới nhất: tách vùng bảng điểm tăng số điểm đúng trên tập
+> `web_corpus` từ 136/209 lên 142/209. Trên 48 ảnh hóa đơn tiếng Việt của bộ
+> bàn giao, bước tự nhận diện mới tăng từ 52/240 lên 183/240 trường đúng
+> khi đọc lại tệp gốc. Các thay đổi này hiện chạy trong backend local.
 
 ### Tài liệu TV3 phải bàn giao cho người phối hợp
 

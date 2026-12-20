@@ -23,6 +23,7 @@ from lambdas.parse.pdf_text import _ocr_reason
 _PHASE_DEFAULTS = {
     "model_load_ms": 0, "model_cache_hit": False, "runtime_import_ms": 0,
     "preprocess_ms": 0, "recognition_ms": 0, "ocr_pages": 0, "render_ms": 0, "parse_ms": 0,
+    "pdf_text_ms": 0, "detection_ms": 0, "crop_ms": 0, "transcription_ms": 0,
 }
 _TIMINGS = _PHASE_DEFAULTS.copy()
 _cold_start = True
@@ -89,7 +90,7 @@ def _recognize(image):
     prepared = engine.preprocess(pixels)
     _TIMINGS["preprocess_ms"] += _elapsed_ms(start)
     start = time.perf_counter()
-    cells = reader(prepared)
+    cells = reader(prepared, timings=_TIMINGS)
     _TIMINGS["recognition_ms"] += _elapsed_ms(start)
     return cells
 
@@ -109,10 +110,12 @@ def _scan_page(page):
 def read_invoice(content, content_type, requested):
     """Return None for Textract. Keep original page ordering in mixed PDFs."""
     if content_type == "application/pdf":
+        start = time.perf_counter()
         with pymupdf.open(stream=content, filetype="pdf") as pdf:
             if not pdf.is_pdf or pdf.needs_pass or not pdf.page_count:
                 raise ValueError("Unreadable PDF")
             pages = [_text_cells(page) for page in pdf]
+            _TIMINGS["pdf_text_ms"] += _elapsed_ms(start)
             sources = ["PDF_TEXT" if cells else "VIETOCR" for cells in pages]
             for i, cells in enumerate(pages):
                 if not cells:
@@ -170,6 +173,15 @@ def process(event):
     language, order = _record_inspection(
         table, doc, "INVOICE", signals, engine=raw["engine"], execution_id=execution
     )
+    parsed = normalize_invoice(raw, signals, language, order)
+    output = store_result(os.environ["S3_RESULTS_BUCKET"], user, document_id, raw, parsed)
+    output["route"] = raw["engine"]
+    if len(json.dumps(output, ensure_ascii=False).encode()) > MAX_CALLBACK_BYTES:
+        raise ValueError("Invoice exceeds workflow payload budget")
+    return output
+
+
+def normalize_invoice(raw, signals, language, order):
     start = time.perf_counter()
     parsed = parse_invoice_vi(raw, requested_date_order=order, date_evidence=signals.date_orders)
     _TIMINGS["parse_ms"] += _elapsed_ms(start)
@@ -181,11 +193,7 @@ def process(event):
             "message": "Đọc trực tiếp lớp chữ PDF, không có điểm OCR. Hãy đối chiếu bản gốc.",
         })
     parsed["warnings"].extend(signals.warnings(language, "INVOICE"))
-    output = store_result(os.environ["S3_RESULTS_BUCKET"], user, document_id, raw, parsed)
-    output["route"] = raw["engine"]
-    if len(json.dumps(output, ensure_ascii=False).encode()) > MAX_CALLBACK_BYTES:
-        raise ValueError("Invoice exceeds workflow payload budget")
-    return output
+    return parsed
 
 
 def lambda_handler(event, context):

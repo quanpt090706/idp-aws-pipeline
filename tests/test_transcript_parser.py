@@ -66,6 +66,39 @@ class TranscriptParserTest(unittest.TestCase):
 
         self.assertIn(("LOW_CONFIDENCE", "subjects[0].score"), warning_pairs)
 
+    def test_table_prefers_final_scores_and_ignores_summary_rows(self) -> None:
+        rows = (
+            ("Course code", "Course title", "Điểm tổng kết", "Score", "Điểm giữa kỳ"),
+            ("CS101", "Fundamentals", "8,5 / 10", "7", "6"),
+            ("CS102", "Algorithms", "8 or 9", "7", "6"),
+            ("", "Total credits", "6", "", ""),
+        )
+        cells = [
+            {"BlockType": "CELL", "Id": f"{row}-{col}", "RowIndex": row, "ColumnIndex": col,
+             "Text": text, "Confidence": 95}
+            for row, values in enumerate(rows, 1)
+            for col, text in enumerate(values, 1)
+        ]
+        table = {"BlockType": "TABLE", "Relationships": [{"Type": "CHILD", "Ids": [c["Id"] for c in cells]}]}
+        lines = [
+            {"BlockType": "LINE", "Text": text, "Confidence": 95}
+            for text in ("Student-ID: 000123", "Student name: Demo Student", "GPA: 3.67 / 4.00")
+        ]
+
+        result = parse_transcript({"Blocks": [table, *cells, *lines]})
+        fields = result["extracted"]
+        self.assertEqual(fields["student_id"], "000123")
+        self.assertEqual(fields["gpa"], 3.67)
+        self.assertEqual([(s["code"], s["score"]) for s in fields["subjects"]], [("CS101", 8.5), ("CS102", None)])
+        self.assertIn(("INVALID_SUBJECT_VALUE", "subjects[1].score"),
+                      [(w["code"], w["field"]) for w in result["warnings"]])
+
+    def test_score_header_with_numeric_range(self) -> None:
+        word = next(block for block in self.raw["Blocks"] if block.get("Id") == "word-h4")
+        word["Text"] = "Score (0–100)"
+        result = parse_transcript(self.raw)
+        self.assertEqual([subject["score"] for subject in result["extracted"]["subjects"]], [8.5, 9])
+
 
 if __name__ == "__main__":
     unittest.main()

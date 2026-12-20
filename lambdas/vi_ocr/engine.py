@@ -13,24 +13,26 @@ DET = "PP-OCRv5_mobile_det"
 LOAD_STATS = {"model_load_ms": 0}
 
 
-def preprocess(image):
+def preprocess(image, *, deskew=True):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    # Estimate small skew from text baselines by maximizing horizontal ink concentration.
-    scale = min(1, 650 / gray.shape[1])
-    thumb = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    _, ink = cv2.threshold(thumb, 0, 1, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-    h, w = ink.shape
+    if deskew:
+        # Estimate small skew from text baselines by maximizing horizontal ink concentration.
+        scale = min(1, 650 / gray.shape[1])
+        thumb = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        _, ink = cv2.threshold(thumb, 0, 1, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        h, w = ink.shape
 
-    def alignment(angle):
-        matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
-        rotated = cv2.warpAffine(ink, matrix, (w, h), flags=cv2.INTER_NEAREST)
-        return np.var(rotated.sum(axis=1))
+        def alignment(angle):
+            matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
+            rotated = cv2.warpAffine(ink, matrix, (w, h), flags=cv2.INTER_NEAREST)
+            return np.var(rotated.sum(axis=1))
 
-    angle = max(np.arange(-5, 5.1, 0.25), key=alignment)
-    h, w = gray.shape
-    if angle:
-        matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
-        gray = cv2.warpAffine(gray, matrix, (w, h), borderValue=255)
+        angle = max(np.arange(-5, 5.1, 0.25), key=alignment)
+        h, w = gray.shape
+        if angle:
+            matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
+            gray = cv2.warpAffine(gray, matrix, (w, h), borderValue=255)
+    w = gray.shape[1]
     if w < 650:
         gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
@@ -72,8 +74,12 @@ def make_reader(name="transformer", threads=2):
         device="cpu", cpu_threads=threads, enable_mkldnn=True,
     )
 
-    def vietocr(image):
+    def vietocr(image, *, timings=None):
+        start = perf_counter()
         result = detector.predict(image, limit_side_len=1280, limit_type="max")[0]
+        if timings is not None:
+            timings["detection_ms"] += (perf_counter() - start) * 1000
+        start = perf_counter()
         boxes = [np.float32(box) for box in result["dt_polys"]]
         if not boxes:
             return []
@@ -86,11 +92,16 @@ def make_reader(name="transformer", threads=2):
             rows[-1].append(box)
         boxes = [box for row in rows for box in sorted(row, key=lambda b: b[:, 0].mean())]
         crops = [crop_line(image, box) for box in boxes]
+        if timings is not None:
+            timings["crop_ms"] += (perf_counter() - start) * 1000
+        start = perf_counter()
         texts, scores = [], []
-        for start in range(0, len(crops), 48):
-            batch, probs = reader.predict_batch(crops[start:start + 48], return_prob=True)
+        for offset in range(0, len(crops), 48):
+            batch, probs = reader.predict_batch(crops[offset:offset + 48], return_prob=True)
             texts.extend(batch)
             scores.extend(probs)
+        if timings is not None:
+            timings["transcription_ms"] += (perf_counter() - start) * 1000
         return [
             dict(text=text, polygon=box.tolist(), confidence=float(score) if np.isfinite(score) else None)
             for text, box, score in zip(texts, boxes, scores, strict=True)

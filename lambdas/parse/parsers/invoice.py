@@ -95,6 +95,7 @@ def parse_invoice(
     currency_hints: list[str] = []
     item_confidences: list[float] = []
     raw_date = None
+    total_priority = -1
 
     expense_documents = raw_response.get("ExpenseDocuments") or []
     if not expense_documents:
@@ -121,7 +122,12 @@ def parse_invoice(
             if not raw_value:
                 continue
             confidence = _confidence(value_detection, summary_field)
-            if confidence <= field_confidences.get(field_name, -1):
+            if field_name == "total_amount":
+                field_type = (summary_field.get("Type") or {}).get("Text") or ""
+                priority = int(field_type.upper() != "AMOUNT_DUE")
+                if (priority, confidence) <= (total_priority, field_confidences.get(field_name, -1)):
+                    continue
+            elif confidence <= field_confidences.get(field_name, -1):
                 continue
 
             if field_name == "invoice_date":
@@ -141,9 +147,14 @@ def parse_invoice(
                 )
             else:
                 extracted[field_name] = normalized_value
+                if field_name == "total_amount":
+                    total_priority = priority
+            if field_name == "total_amount" and normalized_value is None:
+                continue
             field_confidences[field_name] = confidence
             currency_hints.append(raw_value)
-            currency_code = value_detection.get("Currency", {}).get("Code")
+            currency = summary_field.get("Currency") or value_detection.get("Currency") or {}
+            currency_code = currency.get("Code")
             if currency_code:
                 currency_hints.append(str(currency_code))
 

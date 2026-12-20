@@ -82,21 +82,8 @@ def _process_notification(
         language, order = _record_inspection(
             settings["documents_table"], callback, document_type, inspection
         )
-        if document_type == "INVOICE":
-            normalized = parse_invoice(
-                raw_result, requested_date_order=order, date_evidence=inspection.date_orders
-            )
-        else:
-            normalized = parse_transcript(raw_result)
-        normalized["warnings"].extend(inspection.warnings(language, document_type))
-        if textract_status == "PARTIAL_SUCCESS":
-            normalized["warnings"].append(
-                {
-                    "code": "TEXTRACT_PARTIAL_SUCCESS",
-                    "field": "document",
-                    "message": "Textract returned only part of the document result.",
-                }
-            )
+        normalized = normalize_textract(raw_result, document_type, inspection, language, order,
+                                        textract_status)
 
         output = store_result(
             settings["s3_results_bucket"], _required_text(callback, "user_id"),
@@ -250,11 +237,29 @@ def _merge_result_page(
             combined[key] = value
 
 
+def normalize_textract(raw, document_type, inspection, language, order, job_status):
+    if document_type == "INVOICE":
+        normalized = parse_invoice(raw, requested_date_order=order, date_evidence=inspection.date_orders)
+    else:
+        normalized = parse_transcript(raw)
+    normalized["warnings"].extend(inspection.warnings(language, document_type))
+    if job_status == "PARTIAL_SUCCESS":
+        normalized["warnings"].append({
+            "code": "TEXTRACT_PARTIAL_SUCCESS",
+            "field": "document",
+            "message": "Textract returned only part of the document result.",
+        })
+    return normalized
+
+
 def store_result(bucket, user_id, document_id, raw_result, normalized):
     """Store raw data in S3 and return only the normalized workflow payload."""
     result_key = _result_key(user_id, document_id)
     _store_raw_result(bucket, result_key, raw_result)
+    return {"s3_result_key": result_key, **workflow_result(raw_result, normalized)}
 
+
+def workflow_result(raw_result, normalized):
     threshold = float(os.environ.get("CONFIDENCE_THRESHOLD", "80.0"))
     if normalized["confidence"] < threshold and raw_result.get("engine") != "PDF_TEXT":
         normalized["warnings"].append({
@@ -264,7 +269,6 @@ def store_result(bucket, user_id, document_id, raw_result, normalized):
     result_status = _result_status(normalized)
     return {
         "status": result_status,
-        "s3_result_key": result_key,
         "confidence": normalized["confidence"],
         "extracted": normalized["extracted"],
         "warnings": normalized["warnings"],

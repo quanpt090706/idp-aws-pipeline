@@ -692,3 +692,25 @@ footer {
   .document-text { min-width: 110px; }
   .section-heading { flex-wrap: wrap; }
 }
+
+.verification {
+  margin-block: 1rem;
+}
+
+.verification-reason {
+  display: block;
+  margin-top: .25rem;
+  font-weight: 400;
+}
+
+.verification-crop {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: .75rem;
+  background: white;
+}
+
+.verification-crop:not([src]) {
+  display: none;
+}

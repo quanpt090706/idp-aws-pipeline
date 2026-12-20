@@ -64,7 +64,7 @@ function showWorkspace(loggedIn) {
   }
   byId("login-panel").hidden = loggedIn;
   byId("workspace").hidden = !loggedIn;
-  byId("logout-button").hidden = !loggedIn;
+  byId("logout-button").hidden = !loggedIn || config?.mode === "ocr";
 }
 
 function node(tag, className, text) {
@@ -178,8 +178,10 @@ function resultFields(doc, container) {
     }
   }
   if (typeof doc.confidence === "number") container.append(node("p", "result-message", `Độ tin cậy tổng thể: ${formatNumber(doc.confidence)}%`));
+  const reviewedFields = new Set((doc.verification?.records || []).map(record => `${record.code}:${record.field}`));
   for (const info of [false, true]) {
-    const messages = (doc.warnings || []).filter(w => (w.severity === "INFO") === info);
+    const messages = (doc.warnings || []).filter(w => (w.severity === "INFO") === info
+      && !reviewedFields.has(`${w.code}:${w.field}`));
     if (!messages.length) continue;
     container.append(node("h3", "", info ? "Đã xử lý tự động" : "Cần kiểm tra"));
     const list = node("ul", info ? "info-list" : "warning-list");
@@ -293,6 +295,42 @@ function renderReview(doc, content) {
   }
 }
 
+function renderVerification(doc, container) {
+  const records = doc.verification?.records || [];
+  if (!records.length) return;
+  const sources = { PDF_TEXT: "PDF local", TESSERACT: "Tesseract", VIETOCR: "VietOCR", TEXTRACT: "Textract đã lưu" };
+  const section = node("section", "verification");
+  section.append(node("h3", "", "Đối chiếu vùng nghi ngờ"));
+  for (const [index, review] of records.entries()) {
+    const label = review.field === "total_amount" ? "Tổng tiền" : review.subject || "Cột điểm môn học";
+    const area = node("details", "ocr-original");
+    const heading = node("summary", "", `Trang ${review.page} · ${label}`);
+    heading.append(node("span", "verification-reason", review.reason));
+    area.append(heading);
+    const values = node("div", "field-grid");
+    values.append(field("Lượt đầu", formatNumber(review.before)));
+    if (review.reread !== null && review.reread !== undefined) {
+      values.append(field(`Đọc lại · ${sources[review.reread_source] || "OCR local"}`, formatNumber(review.reread)));
+    } else if (review.attempted) {
+      area.append(node("p", "", "Lượt đọc lại chưa xác nhận được giá trị."));
+    }
+    if (review.outcome === "corrected") values.append(field("Sau kiểm chứng", formatNumber(review.after)));
+    area.append(values);
+    if (config.mode === "ocr" && review.regions?.length) {
+      const img = node("img", "verification-crop");
+      img.setAttribute("alt", `Vùng đối chiếu trên trang ${review.page}`);
+      area.addEventListener("toggle", () => {
+        if (area.open && !img.getAttribute("src")) {
+          img.src = `/local-ocr/documents/${encodeURIComponent(doc.document_id)}/verification/${index}.png`;
+        }
+      });
+      area.append(img);
+    }
+    section.append(area);
+  }
+  container.append(section);
+}
+
 function renderDetail(doc, startedAt = Date.now()) {
   byId("result-empty").hidden = true;
   const content = byId("result-content");
@@ -315,8 +353,20 @@ function renderDetail(doc, startedAt = Date.now()) {
   );
   if (doc.detected_language) settings.append(field("Ngôn ngữ nhận diện", languages[doc.detected_language]));
   content.append(settings);
+  if (doc.ocr_timing) {
+    const routes = {
+      NEW_LOCAL_OCR: doc.ocr_engine, PDF_TEXT: "Lớp chữ PDF",
+      TEXTRACT_REPLAY: "Phát lại Textract", TEXTRACT_UNMEASURED: "Textract",
+    };
+    const measurement = node("div", "field-grid");
+    if (doc.ocr_engine) measurement.append(field("Nguồn đọc", doc.ocr_source || routes[doc.measurement] || doc.ocr_engine));
+    measurement.append(field("Thời gian local", `${formatNumber(doc.ocr_timing.elapsed_ms)} ms`));
+    content.append(measurement);
+    if (doc.diagnostic) content.append(node("p", "result-message", doc.diagnostic));
+  }
   const message = documentMessage(doc);
   if (message) content.append(node("p", "result-message", message));
+  renderVerification(doc, content);
   if (!TERMINAL.has(doc.status)) {
     const createdAt = Date.parse(doc.created_at);
     const elapsed = Date.now() - (Number.isNaN(createdAt) ? startedAt : createdAt);
@@ -428,13 +478,15 @@ async function init() {
     const response = await fetch("/config.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Không tải được cấu hình ứng dụng.");
     config = await response.json();
-    byId("mode-badge").textContent = config.mode === "mock" ? "Bản demo" : "Kết nối AWS";
+    byId("mode-badge").textContent = { mock: "Bản demo", live: "Kết nối AWS", ocr: "OCR local" }[config.mode];
     byId("login-explanation").textContent = config.mode === "mock"
       ? "Đăng nhập demo để thử giao diện với dữ liệu mẫu."
       : "Đăng nhập an toàn bằng tài khoản Cognito của bạn.";
     if (config.mode === "live") await completeLogin(config, storage, fetch.bind(window), location);
-    const loggedIn = config.mode === "mock" ? isMockLoggedIn(storage) : Boolean(idToken(storage));
-    api = config.mode === "mock" ? new MockApi(storage) : new DocumentApi(config.apiUrl, () => idToken(storage));
+    const loggedIn = config.mode === "ocr" || (config.mode === "mock" ? isMockLoggedIn(storage) : Boolean(idToken(storage)));
+    api = config.mode === "mock"
+      ? new MockApi(storage)
+      : new DocumentApi(config.apiUrl, config.mode === "ocr" ? null : () => idToken(storage));
     showWorkspace(loggedIn);
     if (loggedIn) await loadDocuments();
   } catch (error) { handleError(error); }
