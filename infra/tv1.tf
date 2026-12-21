@@ -200,7 +200,7 @@ resource "aws_lambda_function" "document_api" {
   source_code_hash = data.archive_file.document_api_zip.output_base64sha256
   handler          = "handler.lambda_handler"
   runtime          = "python3.12"
-  role             = var.use_lab_role ? local.lambda_role_arn : aws_iam_role.document_api[0].arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.document_api[0].arn
   timeout          = 15
   layers           = [aws_lambda_layer_version.aws_sdk.arn]
 

@@ -45,36 +45,6 @@ data "archive_file" "notification_zip" {
   output_path = "${path.module}/build/notification.zip"
 }
 
-# 2. IAM Role cho Lambda (tự tạo nếu không dùng LabRole của trường)
-resource "aws_iam_role" "lambda_exec" {
-  count = var.use_lab_role ? 0 : 1
-  name  = "${local.name_prefix}-lambda-exec-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Principal = {
-          Service = "lambda.amazonaws.com"
-        }
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "lambda_basic" {
-  count      = var.use_lab_role ? 0 : 1
-  role       = aws_iam_role.lambda_exec[0].name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-}
-
-locals {
-  # AWS cá nhân: Terraform tự tạo role. AWS Academy: dùng LabRole có sẵn.
-  lambda_role_arn = var.use_lab_role ? var.lab_role_arn : one(aws_iam_role.lambda_exec[*].arn)
-}
-
 check "lab_role_configured" {
   assert {
     condition     = !var.use_lab_role || var.lab_role_arn != ""
@@ -84,12 +54,13 @@ check "lab_role_configured" {
 
 # 3. Lambda Validate Function
 resource "aws_lambda_function" "validate" {
+  depends_on       = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   function_name    = "${local.name_prefix}-validate"
   filename         = data.archive_file.validate_zip.output_path
   source_code_hash = data.archive_file.validate_zip.output_base64sha256
   handler          = "handler.lambda_handler"
   runtime          = "python3.12"
-  role             = local.lambda_role_arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["validate"].arn
   timeout          = 30
   # Đọc PDF tới 10 MiB vào bộ nhớ để pypdf kiểm tra mật khẩu/hỏng (giống module tv2).
   memory_size = 256
@@ -132,12 +103,13 @@ resource "aws_lambda_function_event_invoke_config" "validate" {
 
 # 4. Lambda Workflow Starter (TV2): nhận message từ SQS và khởi động Step Functions
 resource "aws_lambda_function" "workflow_starter" {
+  depends_on       = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   function_name    = "${local.name_prefix}-workflow-starter"
   filename         = data.archive_file.workflow_starter_zip.output_path
   source_code_hash = data.archive_file.workflow_starter_zip.output_base64sha256
   handler          = "app.lambda_handler"
   runtime          = "python3.12"
-  role             = local.lambda_role_arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["workflow-starter"].arn
   timeout          = 30
   memory_size      = 128
   layers           = [aws_lambda_layer_version.aws_sdk.arn]
@@ -163,12 +135,13 @@ resource "aws_lambda_function" "workflow_starter" {
 
 # 4. Lambda Start-Job Function
 resource "aws_lambda_function" "start_job" {
+  depends_on       = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   function_name    = "${local.name_prefix}-start-job"
   filename         = data.archive_file.start_job_zip.output_path
   source_code_hash = data.archive_file.start_job_zip.output_base64sha256
   handler          = "handler.lambda_handler"
   runtime          = "python3.12"
-  role             = local.lambda_role_arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["start-job"].arn
   timeout          = 60
   layers           = [aws_lambda_layer_version.aws_sdk.arn]
 
@@ -192,12 +165,13 @@ resource "aws_lambda_function" "start_job" {
 
 # 5. Lambda Parse Function
 resource "aws_lambda_function" "parse" {
+  depends_on       = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   function_name    = "${local.name_prefix}-parse"
   filename         = data.archive_file.parse_zip.output_path
   source_code_hash = data.archive_file.parse_zip.output_base64sha256
   handler          = "handler.lambda_handler"
   runtime          = "python3.12"
-  role             = local.lambda_role_arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["parse"].arn
   timeout          = 180
   memory_size      = 256 # Parse JSON Textract lớn cần thêm bộ nhớ
   layers           = [aws_lambda_layer_version.aws_sdk.arn]
@@ -224,12 +198,13 @@ resource "aws_lambda_function" "parse" {
 # 6. Lambda Notification Function (TV4). State machine gọi Lambda này sau khi
 # TV3 callback thành công/thất bại; không được trỏ nhầm về StartJob.
 resource "aws_lambda_function" "notification" {
+  depends_on       = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   function_name    = "${local.name_prefix}-notification"
   filename         = data.archive_file.notification_zip.output_path
   source_code_hash = data.archive_file.notification_zip.output_base64sha256
   handler          = "handler.lambda_handler"
   runtime          = "python3.12"
-  role             = local.lambda_role_arn
+  role             = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["notification"].arn
   timeout          = 30
   memory_size      = 256
   layers           = [aws_lambda_layer_version.aws_sdk.arn]

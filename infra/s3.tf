@@ -80,3 +80,33 @@ resource "aws_s3_bucket_notification" "upload" {
 
   depends_on = [aws_lambda_permission.s3_invoke_validate]
 }
+
+# Only disposable copies outside uploads/, user_id=.../ and team-samples/.
+# No live document or DynamoDB reference should ever use this prefix.
+resource "aws_s3_bucket_lifecycle_configuration" "dev_demo" {
+  for_each = var.environment == "dev" ? {
+    upload  = aws_s3_bucket.upload.id
+    results = aws_s3_bucket.results.id
+  } : {}
+  bucket = each.value
+
+  rule {
+    id     = "expire-disposable-demo-copies"
+    status = "Enabled"
+    filter {
+      prefix = "demo-expiring/"
+    }
+    expiration {
+      days = 30
+    }
+  }
+
+  rule {
+    id     = "abort-incomplete-multipart"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
+}

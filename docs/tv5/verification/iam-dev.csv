@@ -1,0 +1,13 @@
+function,action,expected,observed
+idp-dev-parse,s3:PutObject,allowed,allowed
+idp-dev-parse,ses:SendEmail,implicitDeny,implicitDeny
+idp-dev-start-job,iam:PassRole,allowed,allowed
+idp-dev-start-job,ses:SendEmail,implicitDeny,implicitDeny
+idp-dev-vi-ocr,s3:GetObject,allowed,allowed
+idp-dev-vi-ocr,ses:SendEmail,implicitDeny,implicitDeny
+idp-dev-validate,sqs:SendMessage,allowed,allowed
+idp-dev-validate,ses:SendEmail,implicitDeny,implicitDeny
+idp-dev-workflow-starter,states:StartExecution,allowed,allowed
+idp-dev-workflow-starter,ses:SendEmail,implicitDeny,implicitDeny
+idp-dev-notification,ses:SendEmail,allowed,allowed
+idp-dev-notification,sqs:SendMessage,implicitDeny,implicitDeny

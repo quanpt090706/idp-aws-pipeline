@@ -1,0 +1,14 @@
+{
+  "begin": "2026-12-20T19:52:54.058742+00:00",
+  "end": "2026-12-20T19:56:30.024633+00:00",
+  "metrics": {
+    "StartExpenseAnalysis": 10.0,
+    "GetExpenseAnalysis": 10.0,
+    "StartDocumentAnalysis": 10.0,
+    "GetDocumentAnalysis": 10.0
+  },
+  "images": 3,
+  "image_bytes": 955553121,
+  "sum_image_bytes": 2784192126,
+  "states": 160
+}

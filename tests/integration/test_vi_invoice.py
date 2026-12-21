@@ -202,3 +202,32 @@ def test_scanned_invoice_to_review(monkeypatch, route):
     record = table.get_item(Key=pk)["Item"]
     assert record["status"] == "NEEDS_REVIEW" and record["ocr_engine"] == route
     assert record["s3_result_key"] == result["s3_result_key"]
+
+
+@pytest.mark.integration
+@mock_aws
+def test_discount_confirmation_preserves_original_ocr(monkeypatch):
+    _, table = create_invoice_storage(monkeypatch)
+    code, created = request("POST", "/documents", body={
+        "file_name": "discount.pdf", "document_type": "INVOICE", "content_type": "application/pdf",
+    })
+    assert code == 201
+    doc_id = created["document"]["document_id"]
+    pk = {"PK": "USER#owner", "SK": f"DOC#{doc_id}"}
+    original = {"vendor_name": "Demo", "invoice_date": "2026-12-21", "currency": "VND",
+                "subtotal": 100000, "tax_amount": 0, "total_amount": 100000, "items": []}
+    table.update_item(
+        Key=pk, UpdateExpression="SET #s=:s, extracted=:e",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":s": "SUCCEEDED", ":e": json.dumps(original)},
+    )
+    path = f"/documents/{doc_id}"
+    body = {"confirmed": dict(original, discount_amount=10000), "review_version": 0}
+    code, error = request("POST", path + "/confirm", doc_id, body)
+    assert code == 400 and error["issues"][0]["code"] == "TOTAL_MISMATCH"
+    body["confirmed"]["total_amount"] = 90000
+    assert request("POST", path + "/confirm", doc_id, body, "other")[0] == 404
+    assert request("POST", path + "/confirm", doc_id, body)[0] == 200
+    saved = request("GET", path, doc_id)[1]["document"]
+    assert saved["confirmed"] == body["confirmed"]
+    assert saved["extracted"] == original

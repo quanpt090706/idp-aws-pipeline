@@ -1,0 +1,5 @@
+function,reports,avg_ms,p95_ms,max_ms,avg_billed_ms,memory_MiB,max_used_MiB,init_reports,GB_s
+document-api,164,579.59,988.97,3566.23,606.63,128,93,6,12.4359
+validate,164,237.95,365.83,3464.95,263.44,256,143,6,10.801
+vi-ocr,160,7494.45,10353.99,18031.38,7531.08,3008,2047,6,3539.6082
+workflow-starter,157,148.92,227.0,3166.64,161.6,128,85,3,3.1714

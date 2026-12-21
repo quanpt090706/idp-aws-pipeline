@@ -1,0 +1,14 @@
+{
+  "attempts": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "to_dlq_s": 18.49,
+  "recovery_s": 6.52,
+  "body_matches": true,
+  "task": "COMPLETED",
+  "empty_polls": true
+}

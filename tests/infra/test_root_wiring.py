@@ -65,13 +65,9 @@ def test_workflow_starter_is_wired_to_processing_queue():
 
 
 def test_lambda_role_can_consume_queue_and_start_execution():
-    policy = _between(
-        _read("iam.tf"),
-        'resource "aws_iam_role_policy" "lambda_pipeline"',
-        "resource \"aws_iam_role_policy\" \"workflow\"",
-    )
+    policy = _between(_read("lambda_access.tf"), "workflow-starter = [", "start-job = [")
+    assert "sqs:SendMessage" not in policy
     for action in (
-        "sqs:SendMessage",
         "sqs:ReceiveMessage",
         "sqs:DeleteMessage",
         "sqs:GetQueueAttributes",
@@ -82,7 +78,7 @@ def test_lambda_role_can_consume_queue_and_start_execution():
 
     # StartExecution cần quyền trên state machine, không phải execution ARN.
     start_block = _between(policy, '"states:StartExecution"', "},")
-    assert "Resource = aws_sfn_state_machine.pipeline.arn" in start_block
+    assert "Resource = local.pipeline_arn" in start_block
     assert ":execution:" not in start_block
 
     describe_block = _between(policy, '"states:DescribeExecution"', "},")
@@ -106,11 +102,7 @@ def test_validate_failures_queue_and_failure_destination():
     assert "maximum_event_age_in_seconds" in validate_block
     assert "destination = aws_sqs_queue.validate_failures.arn" in validate_block
 
-    policy = _between(
-        _read("iam.tf"),
-        'resource "aws_iam_role_policy" "lambda_pipeline"',
-        'resource "aws_iam_role_policy" "workflow"',
-    )
+    policy = _between(_read("lambda_access.tf"), "validate = [", "workflow-starter = [")
     assert "sqs:SendMessage" in policy
     assert "aws_sqs_queue.validate_failures.arn" in policy
 

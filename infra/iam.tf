@@ -34,11 +34,19 @@ resource "aws_iam_role" "textract_publish" {
 }
 
 locals {
+  pass_textract_role = {
+    Effect   = "Allow"
+    Action   = "iam:PassRole"
+    Resource = local.textract_role_arn
+    Condition = {
+      StringEquals = { "iam:PassedToService" = "textract.amazonaws.com" }
+    }
+  }
   workflow_role_arn = var.workflow_role_arn != "" ? var.workflow_role_arn : (
-    var.use_lab_role ? local.lambda_role_arn : aws_iam_role.workflow[0].arn
+    var.use_lab_role ? var.lab_role_arn : aws_iam_role.workflow[0].arn
   )
   textract_role_arn = var.textract_role_arn != "" ? var.textract_role_arn : (
-    var.use_lab_role ? local.lambda_role_arn : aws_iam_role.textract_publish[0].arn
+    var.use_lab_role ? var.lab_role_arn : aws_iam_role.textract_publish[0].arn
   )
 }
 
@@ -54,95 +62,6 @@ resource "aws_iam_role_policy" "textract_publish" {
       Action   = "sns:Publish"
       Resource = aws_sns_topic.textract_complete.arn
     }]
-  })
-}
-
-# Root stack hiện dùng chung một execution role cho các Lambda backend. Policy
-# này chỉ được tạo ngoài Academy; với Academy, TV5 phải xác minh LabRole có các
-# quyền tương đương trước khi apply.
-resource "aws_iam_role_policy" "lambda_pipeline" {
-  count = var.use_lab_role ? 0 : 1
-  name  = "${local.name_prefix}-lambda-pipeline"
-  role  = aws_iam_role.lambda_exec[0].id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "textract:StartExpenseAnalysis",
-          "textract:StartDocumentAnalysis",
-          "textract:GetExpenseAnalysis",
-          "textract:GetDocumentAnalysis"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem"]
-        Resource = [
-          aws_dynamodb_table.documents.arn,
-          aws_dynamodb_table.job_callbacks.arn
-        ]
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.upload.arn}/uploads/*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["s3:PutObject"]
-        Resource = "${aws_s3_bucket.results.arn}/*"
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "sqs:SendMessage",
-          "sqs:ReceiveMessage",
-          "sqs:DeleteMessage",
-          "sqs:GetQueueAttributes"
-        ]
-        Resource = [
-          aws_sqs_queue.processing.arn,
-          aws_sqs_queue.ingestion_dlq.arn
-        ]
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["sqs:SendMessage"]
-        Resource = aws_sqs_queue.validate_failures.arn
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["states:StartExecution"]
-        Resource = aws_sfn_state_machine.pipeline.arn
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["states:DescribeExecution"]
-        Resource = "${replace(aws_sfn_state_machine.pipeline.arn, ":stateMachine:", ":execution:")}:*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["states:SendTaskSuccess", "states:SendTaskFailure"]
-        Resource = "*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iam:PassRole"
-        Resource = local.textract_role_arn
-        Condition = {
-          StringEquals = { "iam:PassedToService" = "textract.amazonaws.com" }
-        }
-      },
-      {
-        Effect   = "Allow"
-        Action   = "ses:SendEmail"
-        Resource = "*"
-      }
-    ]
   })
 }
 
@@ -174,8 +93,8 @@ resource "aws_iam_role_policy" "workflow" {
 # X-Ray (tùy chọn): chỉ thêm quyền khi Terraform tự quản role. Với LabRole,
 # TV5 phải xác nhận role có xray:PutTraceSegments trước khi bật enable_xray.
 resource "aws_iam_role_policy_attachment" "lambda_xray" {
-  count      = var.enable_xray && !var.use_lab_role ? 1 : 0
-  role       = aws_iam_role.lambda_exec[0].name
+  for_each   = var.enable_xray ? local.managed_functions : toset([])
+  role       = aws_iam_role.backend[each.key].name
   policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }
 

@@ -13,21 +13,25 @@ mock_provider "aws" {
 # Đặt tường minh mọi biến có thể nằm trong infra/terraform.tfvars của người chạy,
 # để kết quả test không phụ thuộc cấu hình triển khai cục bộ.
 variables {
-  notification_email   = "demo@example.com"
-  aws_region           = "us-east-1"
-  project_name         = "idp"
-  environment          = "dev"
-  aws_profile          = "default"
-  use_lab_role         = false
-  lab_role_arn         = ""
-  workflow_role_arn    = ""
-  textract_role_arn    = ""
-  alert_email          = null
-  enable_xray          = false
-  log_retention_days   = 7
-  vi_ocr_image_digest  = null
-  vi_ocr_memory_mb     = 3008
-  confidence_threshold = 80
+  enable_dev_dashboard  = false
+  team_readers          = []
+  tv4_sample_partition  = ""
+  tv4_sample_executions = []
+  notification_email    = "demo@example.com"
+  aws_region            = "us-east-1"
+  project_name          = "idp"
+  environment           = "dev"
+  aws_profile           = "default"
+  use_lab_role          = false
+  lab_role_arn          = ""
+  workflow_role_arn     = ""
+  textract_role_arn     = ""
+  alert_email           = null
+  enable_xray           = false
+  log_retention_days    = 7
+  vi_ocr_image_digest   = null
+  vi_ocr_memory_mb      = 3008
+  confidence_threshold  = 80
 }
 
 run "personal_account_defaults" {
@@ -96,6 +100,10 @@ run "academy_lab_role" {
   }
 
   assert {
+    condition     = length(aws_iam_role.backend) == 0 && length(aws_iam_role_policy.backend) == 0
+    error_message = "Do not provision backend roles in Academy."
+  }
+  assert {
     condition     = aws_lambda_function.validate.role == "arn:aws:iam::123456789012:role/LabRole" && aws_lambda_function.document_api.role == "arn:aws:iam::123456789012:role/LabRole"
     error_message = "Academy phải dùng LabRole cho Lambda."
   }
@@ -128,7 +136,7 @@ run "xray_and_alert_email" {
     error_message = "enable_xray=true phải bật tracing."
   }
   assert {
-    condition     = length(aws_iam_role_policy_attachment.lambda_xray) == 1 && length(aws_iam_role_policy.workflow_xray) == 1
+    condition     = length(aws_iam_role_policy_attachment.lambda_xray) == 5 && length(aws_iam_role_policy.workflow_xray) == 1
     error_message = "enable_xray=true phải cấp quyền X-Ray cho role do Terraform tạo."
   }
   assert {
@@ -192,4 +200,92 @@ run "reject_too_small_ocr_memory" {
   }
 
   expect_failures = [var.vi_ocr_memory_mb]
+}
+
+run "team_readers_dev" {
+  command = plan
+  variables {
+    team_readers          = ["tv1", "tv3", "tv4"]
+    tv4_sample_partition  = "USER#00000000-0000-0000-0000-000000000000"
+    tv4_sample_executions = ["doc-00000000000000000000000000000000"]
+  }
+  assert {
+    condition     = aws_iam_user.reader["tv1"].name == "idp-tv1" && aws_iam_user.reader["tv3"].name == "idp-tv3" && aws_iam_user.reader["tv4"].name == "idp-tv4" && length(aws_iam_user_policy_attachment.reader) == 3
+    error_message = "Each dev user needs a dedicated policy."
+  }
+}
+
+run "deny_readers_outside_dev" {
+  command = plan
+  variables {
+    environment  = "prod"
+    team_readers = ["tv3"]
+  }
+  expect_failures = [aws_iam_user.reader["tv3"]]
+}
+
+run "dev_dashboard" {
+  command = plan
+  variables {
+    enable_dev_dashboard = true
+  }
+  assert {
+    condition     = aws_cloudwatch_dashboard.pipeline[0].dashboard_name == "idp-dev-pipeline" && length(local.dashboard_panels) == 8
+    error_message = "Dev dashboard needs eight panels."
+  }
+}
+
+run "least_privilege_with_ocr" {
+  command = plan
+  variables {
+    vi_ocr_image_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    enable_xray         = true
+  }
+  assert {
+    condition = length(aws_iam_role.backend) == 6 && length(aws_iam_role_policy_attachment.lambda_xray) == 6 && alltrue([
+      for key, role in aws_iam_role.backend : role.name == "idp-dev-${key}-role"
+    ])
+    error_message = "Each backend needs its own execution role and tracing attachment."
+  }
+  assert {
+    condition = alltrue([for key, rules in local.lambda_statements :
+      contains(flatten([for rule in rules : rule.Action]), "ses:SendEmail") == (key == "notification") &&
+      contains(flatten([for rule in rules : rule.Action]), "iam:PassRole") == (key == "start-job") &&
+      contains(flatten([for rule in rules : rule.Action]), "sqs:ReceiveMessage") == (key == "workflow-starter") &&
+      contains(flatten([for rule in rules : rule.Action]), "sqs:SendMessage") == (key == "validate") &&
+      contains(flatten([for rule in rules : rule.Action]), "states:SendTaskSuccess") == (key == "parse") &&
+      contains(flatten([for rule in rules : rule.Action]), "s3:PutObject") == contains(["parse", "vi-ocr"], key)
+    ])
+    error_message = "Do not share privileged actions between unrelated backend functions."
+  }
+  assert {
+    condition = local.pipeline_arn == "arn:aws:states:us-east-1:123456789012:stateMachine:${aws_sfn_state_machine.pipeline.name}" && (
+      local.lambda_statements.notification[1].Condition["ForAllValues:StringEquals"]["ses:Recipients"][0] == var.notification_email
+    )
+    error_message = "Scope actions to this workflow and the dev mailbox."
+  }
+}
+
+run "dev_lifecycle" {
+  command = plan
+  assert {
+    condition = toset(keys(aws_s3_bucket_lifecycle_configuration.dev_demo)) == toset(["upload", "results"]) && alltrue([
+      for config in aws_s3_bucket_lifecycle_configuration.dev_demo :
+      length(config.rule) == 2 &&
+      length([for rule in config.rule : rule if try(rule.expiration[0].days == 30 && rule.filter[0].prefix == "demo-expiring/" && rule.status == "Enabled", false)]) == 1 &&
+      length([for rule in config.rule : rule if try(rule.abort_incomplete_multipart_upload[0].days_after_initiation == 1 && rule.status == "Enabled", false)]) == 1
+    ])
+    error_message = "Expire only disposable demo copies. Preserve originals, results and frontend."
+  }
+}
+
+run "no_demo_lifecycle_on_prod" {
+  command = plan
+  variables {
+    environment = "prod"
+  }
+  assert {
+    condition     = length(aws_s3_bucket_lifecycle_configuration.dev_demo) == 0
+    error_message = "Dev retention must not be applied outside dev."
+  }
 }

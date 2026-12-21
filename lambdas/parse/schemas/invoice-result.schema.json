@@ -37,6 +37,7 @@
           "pattern": "^[A-Z]{3}$"
         },
         "subtotal": {"type": ["number", "null"]},
+        "discount_amount": {"type": ["number", "null"], "minimum": 0},
         "tax_amount": {"type": ["number", "null"]},
         "total_amount": {"type": ["number", "null"]},
         "items": {
