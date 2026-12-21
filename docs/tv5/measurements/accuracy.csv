@@ -1,0 +1,17 @@
+sample,uses,success,vendor_name,total_amount,invoice_date,warnings
+receipt-scan-041,6,6,6,6,6,
+receipt-scan-042,6,0,6,6,0,AMBIGUOUS_DATE
+receipt-scan-043,6,0,6,6,0,AMBIGUOUS_DATE
+receipt-scan-044,7,7,7,7,7,
+retail-scan-017,12,12,12,12,12,
+retail-scan-018,9,9,9,9,9,
+retail-scan-019,9,9,9,9,9,
+retail-scan-020,9,0,9,9,0,AMBIGUOUS_DATE
+service-scan-029,9,9,9,9,9,
+service-scan-030,9,9,9,9,9,
+service-scan-031,6,6,6,6,6,
+service-scan-032,6,0,6,6,0,AMBIGUOUS_DATE|LOW_CONFIDENCE
+vat-scan-005,20,0,20,20,0,AMBIGUOUS_DATE
+vat-scan-006,16,0,16,16,0,DATE_ORDER_MISMATCH
+vat-scan-007,15,0,15,15,0,DATE_ORDER_MISMATCH
+vat-scan-008,15,0,15,15,0,DATE_ORDER_MISMATCH

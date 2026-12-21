@@ -29,7 +29,7 @@ File này là bảng tiến độ chung của nhóm. Mỗi Pull Request hoàn th
 | TV2 | Chưa điền    | Ingestion & Queue    | Mã đã merge vào `main` qua các commit `19eef25` và `4948c24`, chưa kiểm thử trên AWS. |
 | TV3 | Chưa điền    | Core OCR / AI        | Mã đã merge vào `main` qua PR #7 và #8, chưa kiểm thử trên AWS. |
 | TV4 | Chưa điền    | Data & Orchestration | Mã state machine và Lambda Notification đã merge vào `main`, chưa kiểm thử trên AWS. |
-| TV5 | Quân | DevOps & Infra | Đã triển khai bản `138cacd` lên AWS dev và xác minh cấu hình ngày 19/12. Xem [nhật ký dev](docs/tv5/DEV_HISTORY.md). |
+| TV5 | Quân | DevOps & Infra | Đã kiểm chứng `d6a4030` trên AWS dev ngày 21/12. [Nhật ký](docs/tv5/DEV_HISTORY.md) và [đợt tách quyền Lambda](docs/tv5/TV5_HARDENING.md). |
 
 ---
 
@@ -385,18 +385,24 @@ Phụ trách chính: TV1. Hỗ trợ hạ tầng: TV5. Hỗ trợ dữ liệu: T
 
 Phụ trách chính: TV5. Các thành viên cung cấp test/log cho module của mình.
 
-Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký triển khai dev](docs/tv5/DEV_HISTORY.md).
+Lịch sử tích hợp và kiểm tra từ 19 đến 21/12/2026 nằm trong [nhật ký triển khai dev](docs/tv5/DEV_HISTORY.md).
+
+- [x] Cấp [quyền đọc AWS dev cho TV3 và TV4](docs/tv5/TEAM_ACCESS.md) và chuẩn bị mẫu giả lập.
+- [ ] TV3 và TV4 xác nhận đăng nhập MFA và đọc được mẫu.
 
 - [ ] TV4 xác nhận kết quả nghiệm thu workflow và email theo [hợp đồng TV4](docs/tv4/CONTRACT.md).
 
-- [ ] Tách IAM role theo từng Lambda/dịch vụ.
+- [ ] Tách IAM role theo từng Lambda/dịch vụ. Đã triển khai dev và đạt [12 ca IAM](docs/tv5/verification/iam-dev.csv), chờ merge.
+- [ ] TV1 và TV3 xác nhận [quy ước giảm giá](docs/tv5/TV5_HARDENING.md#giảm-giá-trên-hóa-đơn) và kiểm thử qua giao diện.
+- [ ] TV1 xác nhận [quyền đọc cấu hình và kiểm thử A/B](docs/tv5/TV1_ACCESS.md).
 - [ ] Không sử dụng quyền rộng không cần thiết.
 - [ ] S3 Upload, Results và Frontend đúng chính sách public/private.
 - [ ] Bật mã hóa lưu trữ.
 - [x] Cấu hình log retention.
 - [ ] Log có `document_id` và `request_id`.
 - [ ] Log không chứa token, presigned URL, task token hoặc PII.
-- [ ] Tạo CloudWatch Dashboard.
+- [x] Tạo CloudWatch Dashboard. Xem [báo cáo đo tải, phục hồi và chi phí ngày 20/12](docs/tv5/LOAD_REPORT.md).
+- [x] Triển khai PR #12–13, đối chứng ngày và kiểm tra 20 trang Textract thật. [Kết quả 21/12](docs/tv5/VERIFICATION_21-12.md).
 - [x] Tạo alarm cho Lambda errors.
 - [x] Tạo alarm cho SQS message chờ quá lâu.
 - [x] Tạo alarm khi DLQ có message.
@@ -404,8 +410,9 @@ Lịch sử tích hợp và kiểm tra ngày 19/12/2026 nằm trong [nhật ký 
 - [ ] Cấu hình X-Ray nếu thuộc phạm vi đã chốt.
 - [ ] Tạo CI chạy lint, unit test, build và Terraform checks.
 - [ ] Cấu hình deploy bằng GitHub OIDC, không dùng AWS key dài hạn.
-- [ ] Tạo AWS Budget và cảnh báo chi phí.
-- [ ] Tạo S3 lifecycle cho dữ liệu demo.
+- [x] Tạo AWS Budget `idp-monthly` 10 USD/tháng và 3 cảnh báo chi phí trên AWS Console.
+- [ ] Kích hoạt người nhận Budget. Đã kiểm tra ngày 21/12, cả 5 địa chỉ vẫn là `inactive`.
+- [ ] Tạo S3 lifecycle cho dữ liệu demo. Đã triển khai và đọc lại hai cấu hình trên dev, chờ merge.
 - [ ] Viết hướng dẫn deploy, rollback và destroy.
 
 ---

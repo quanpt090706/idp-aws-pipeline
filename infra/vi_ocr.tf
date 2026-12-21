@@ -29,12 +29,13 @@ output "vi_ocr_repository_url" {
 }
 
 resource "aws_lambda_function" "vi_ocr" {
+  depends_on    = [aws_iam_role_policy.backend, aws_iam_role_policy_attachment.lambda_xray]
   count         = var.vi_ocr_image_digest == null ? 0 : 1
   function_name = "${local.name_prefix}-vi-ocr"
   package_type  = "Image"
   image_uri     = "${aws_ecr_repository.vi_ocr.repository_url}@${var.vi_ocr_image_digest}"
   architectures = ["x86_64"]
-  role          = local.lambda_role_arn
+  role          = var.use_lab_role ? var.lab_role_arn : aws_iam_role.backend["vi-ocr"].arn
   memory_size   = var.vi_ocr_memory_mb
   timeout       = 300
 

@@ -16,8 +16,8 @@ def money_warnings(data):
         Decimal(str(data[k])) if data.get(k) is not None else None
         for k in ("subtotal", "tax_amount", "total_amount")
     )
-    if None not in (subtotal, tax, total) and subtotal + tax != total:
-        warnings.append(issue("TOTAL_MISMATCH", "total_amount", "Tạm tính cộng thuế khác tổng tiền."))
+    # Invoice-level reduction, in currency units. Line amounts are before this discount.
+    discount = Decimal(str(data.get("discount_amount") or 0))
     items = data.get("items", [])
     for index, item in enumerate(items):
         if all(item.get(k) is not None for k in ("quantity", "unit_price", "amount")):
@@ -25,20 +25,32 @@ def money_warnings(data):
             if expected != Decimal(str(item["amount"])):
                 warnings.append(issue("LINE_ITEM_MISMATCH", f"items[{index}].amount",
                                       "Số lượng nhân đơn giá khác thành tiền."))
+    item_sum = None
+    if items and all(i.get("amount") is not None for i in items):
+        item_sum = sum(Decimal(str(i["amount"])) for i in items)
+    base = subtotal if subtotal is not None else item_sum
+    if discount < 0 or (discount and (base is None or discount > base)):
+        warnings.append(issue("INVALID_DISCOUNT", "discount_amount",
+                              "Cần số tiền giảm từ 0 đến tạm tính và đủ dữ liệu để đối chiếu."))
+    # Preserve the previous treatment of missing tax for invoices without a discount.
+    if subtotal is not None and total is not None and (tax is not None or discount):
+        if subtotal - discount + (tax or 0) != total:
+            warnings.append(issue("TOTAL_MISMATCH", "total_amount",
+                                  "Tạm tính trừ giảm giá cộng thuế khác tổng tiền."))
     expected = subtotal
     if expected is None and total is not None:
-        expected = total - (tax or 0)
-    if items and expected is not None and all(i.get("amount") is not None for i in items):
-        if sum(Decimal(str(i["amount"])) for i in items) != expected:
-            warnings.append(issue("ITEM_SUM_MISMATCH", "items",
-                                  "Tổng thành tiền các dòng khác số tiền trước thuế."))
+        expected = total - (tax or 0) + discount
+    if item_sum is not None and expected is not None and item_sum != expected:
+        warnings.append(issue("ITEM_SUM_MISMATCH", "items",
+                              "Tổng các dòng khác số tiền trước giảm giá và thuế."))
     return warnings
 
 
 # Fields ending in ? are optional. OCR confidence and status never come from the browser.
 INVOICE = {
     "vendor_name": "text", "invoice_number": "text?", "invoice_date": "date",
-    "currency": "currency", "subtotal": "number?", "tax_amount": "number?", "total_amount": "number",
+    "currency": "currency", "subtotal": "number?", "discount_amount": "number?",
+    "tax_amount": "number?", "total_amount": "number",
 }
 ITEM = {"description": "text", "quantity": "number?", "unit_price": "number?", "amount": "number"}
 TRANSCRIPT = {

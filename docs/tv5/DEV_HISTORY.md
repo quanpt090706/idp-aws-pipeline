@@ -37,6 +37,17 @@ Nhánh `feature/tv5-dev-integration` xuất phát từ `main` tại `47fcba0`. C
 
 ### Nghiệm thu TV4
 
-- [ ] Nhóm chốt thời điểm và chi phí trước khi dùng một hóa đơn và một bảng điểm tiếng Anh đã ẩn danh, mỗi tệp một trang và một lượt Textract. Ghi thời điểm, trạng thái workflow và kết quả đối chiếu S3, DynamoDB, SES.
+- [x] Nhóm đã thử một hóa đơn và một bảng điểm tiếng Anh qua Textract thật, đối chiếu S3, DynamoDB và SES. Xem [biên bản nghiệm thu TV4](../tv4/HANDOFF.md).
 - [ ] Kiểm tra thư thực nhận trong hộp thư thử của nhóm. Đối chiếu `notification_execution`, `notification_state` và `notification_message_id`. Khi phát lại cùng sự kiện, xác nhận không phát sinh thêm thư.
 - [ ] Dùng sự kiện lỗi mô phỏng để kiểm tra nhánh thất bại. Ghi bằng chứng đã ẩn danh và tránh đưa task token, URL ký hoặc email cá nhân vào Git.
+
+## 20–21/12/2026 — Các mốc đã kiểm chứng trên AWS dev
+
+- Ngày 20/12 đã tạo dashboard `idp-dev-pipeline` gồm tám biểu đồ và đo tải nhánh tiếng Việt. Xem [số liệu, cách đo và giới hạn](LOAD_REPORT.md).
+- Ngày 21/12 đã triển khai thay đổi của PR #12 và #13 tại `d6a4030`. [Đợt kiểm chứng](VERIFICATION_21-12.md) dùng 10 hóa đơn và 10 bảng điểm giả lập qua Textract thật. Lượt này bỏ qua SES cho tài khoản đo. Bằng chứng riêng về SES và các ca còn chờ nằm trong [biên bản TV4](../tv4/HANDOFF.md).
+- Đã cấp tài khoản đọc theo phạm vi cho [TV1](TV1_ACCESS.md), [TV3 và TV4](TEAM_ACCESS.md). Mỗi thành viên tự thiết lập MFA. Không đưa mật khẩu hoặc tệp đăng nhập vào Git.
+- AWS Budgets có ngân sách `idp-monthly` 10 USD/tháng, ba cảnh báo và năm địa chỉ nhận. Ngân sách được quản lý ngoài Terraform. Số địa chỉ đăng ký chưa cho biết bao nhiêu địa chỉ đã xác minh.
+
+## 21/12/2026 — Hóa đơn giảm giá và quyền Lambda
+
+Đã tách quyền cho sáu hàm, thu hồi role dùng chung, triển khai kiểm tra giảm giá và cấu hình Lifecycle trên dev. Xem [thay đổi, kết quả kiểm tra và quy trình triển khai](TV5_HARDENING.md). Bản kiểm tra ngày 21/12 ở trên là mốc trước khi tách role.

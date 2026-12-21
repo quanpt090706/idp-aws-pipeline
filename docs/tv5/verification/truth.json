@@ -1,0 +1,402 @@
+{
+  "invoice-01": {
+    "kind": "INVOICE",
+    "format": "text",
+    "expected": {
+      "invoice_number": "INV-7301",
+      "vendor_name": "Ocean Paper",
+      "invoice_date": "2025-01-15",
+      "currency": "USD",
+      "total_amount": 110
+    }
+  },
+  "transcript-01": {
+    "kind": "TRANSCRIPT",
+    "format": "text",
+    "expected": {
+      "student_id": "ST-8100",
+      "student_name": "Alex Example",
+      "gpa": 3.1,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 80
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 91
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 75
+        }
+      ]
+    }
+  },
+  "invoice-02": {
+    "kind": "INVOICE",
+    "format": "text",
+    "expected": {
+      "invoice_number": "INV-7302",
+      "vendor_name": "Maple Studio",
+      "invoice_date": "2025-02-16",
+      "currency": "USD",
+      "total_amount": 132
+    }
+  },
+  "transcript-02": {
+    "kind": "TRANSCRIPT",
+    "format": "text",
+    "expected": {
+      "student_id": "ST-8101",
+      "student_name": "Sam Sample",
+      "gpa": 3.18,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 81
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 90
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 76
+        }
+      ]
+    }
+  },
+  "invoice-03": {
+    "kind": "INVOICE",
+    "format": "text",
+    "expected": {
+      "invoice_number": "INV-7303",
+      "vendor_name": "Cloud Tools",
+      "invoice_date": "2025-03-17",
+      "currency": "GBP",
+      "total_amount": 154
+    }
+  },
+  "transcript-03": {
+    "kind": "TRANSCRIPT",
+    "format": "text",
+    "expected": {
+      "student_id": "ST-8102",
+      "student_name": "Casey Demo",
+      "gpa": 3.26,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 82
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 89
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 77
+        }
+      ]
+    }
+  },
+  "invoice-04": {
+    "kind": "INVOICE",
+    "format": "text",
+    "expected": {
+      "invoice_number": "INV-7304",
+      "vendor_name": "Delta Books",
+      "invoice_date": "2025-04-18",
+      "currency": "USD",
+      "total_amount": 176
+    }
+  },
+  "transcript-04": {
+    "kind": "TRANSCRIPT",
+    "format": "text",
+    "expected": {
+      "student_id": "ST-8103",
+      "student_name": "Jamie Example",
+      "gpa": 3.34,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 83
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 88
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 78
+        }
+      ]
+    }
+  },
+  "invoice-05": {
+    "kind": "INVOICE",
+    "format": "text",
+    "expected": {
+      "invoice_number": "INV-7305",
+      "vendor_name": "Cedar Cafe",
+      "invoice_date": "2025-05-19",
+      "currency": "USD",
+      "total_amount": 198
+    }
+  },
+  "transcript-05": {
+    "kind": "TRANSCRIPT",
+    "format": "text",
+    "expected": {
+      "student_id": "ST-8104",
+      "student_name": "Avery Sample",
+      "gpa": 3.42,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 84
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 87
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 79
+        }
+      ]
+    }
+  },
+  "invoice-06": {
+    "kind": "INVOICE",
+    "format": "scan",
+    "expected": {
+      "invoice_number": "INV-7306",
+      "vendor_name": "North Supplies",
+      "invoice_date": "2025-06-20",
+      "currency": "USD",
+      "total_amount": 220
+    }
+  },
+  "transcript-06": {
+    "kind": "TRANSCRIPT",
+    "format": "scan",
+    "expected": {
+      "student_id": "ST-8105",
+      "student_name": "Taylor Demo",
+      "gpa": 3.5,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 85
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 86
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 80
+        }
+      ]
+    }
+  },
+  "invoice-07": {
+    "kind": "INVOICE",
+    "format": "scan",
+    "expected": {
+      "invoice_number": "INV-7307",
+      "vendor_name": "West Trading",
+      "invoice_date": "2025-07-21",
+      "currency": "USD",
+      "total_amount": 242
+    }
+  },
+  "transcript-07": {
+    "kind": "TRANSCRIPT",
+    "format": "scan",
+    "expected": {
+      "student_id": "ST-8106",
+      "student_name": "Morgan Example",
+      "gpa": 3.58,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 86
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 85
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 81
+        }
+      ]
+    }
+  },
+  "invoice-08": {
+    "kind": "INVOICE",
+    "format": "scan",
+    "expected": {
+      "invoice_number": "INV-7308",
+      "vendor_name": "River Stationery",
+      "invoice_date": "2025-08-22",
+      "currency": "GBP",
+      "total_amount": 264
+    }
+  },
+  "transcript-08": {
+    "kind": "TRANSCRIPT",
+    "format": "scan",
+    "expected": {
+      "student_id": "ST-8107",
+      "student_name": "Robin Sample",
+      "gpa": 3.66,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 87
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 84
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 82
+        }
+      ]
+    }
+  },
+  "invoice-09": {
+    "kind": "INVOICE",
+    "format": "scan",
+    "expected": {
+      "invoice_number": "INV-7309",
+      "vendor_name": "Amber Printing",
+      "invoice_date": "2025-09-23",
+      "currency": "USD",
+      "total_amount": 286
+    }
+  },
+  "transcript-09": {
+    "kind": "TRANSCRIPT",
+    "format": "scan",
+    "expected": {
+      "student_id": "ST-8108",
+      "student_name": "Skyler Demo",
+      "gpa": 3.74,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 88
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 83
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 83
+        }
+      ]
+    }
+  },
+  "invoice-10": {
+    "kind": "INVOICE",
+    "format": "scan",
+    "expected": {
+      "invoice_number": "INV-7310",
+      "vendor_name": "Hill Services",
+      "invoice_date": "2025-10-24",
+      "currency": "USD",
+      "total_amount": 308
+    }
+  },
+  "transcript-10": {
+    "kind": "TRANSCRIPT",
+    "format": "scan",
+    "expected": {
+      "student_id": "ST-8109",
+      "student_name": "Reese Example",
+      "gpa": 3.82,
+      "subjects": [
+        {
+          "code": "CS101",
+          "name": "Computer Science",
+          "credits": 3,
+          "score": 89
+        },
+        {
+          "code": "MA102",
+          "name": "Calculus",
+          "credits": 4,
+          "score": 82
+        },
+        {
+          "code": "EN103",
+          "name": "English",
+          "credits": 3,
+          "score": 84
+        }
+      ]
+    }
+  }
+}
