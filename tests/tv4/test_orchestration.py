@@ -583,6 +583,23 @@ def test_render_email_content_succeeded():
     assert "Tổng tiền thanh toán: 15,400,000 VND" in rendered["text"]
 
 
+@pytest.mark.parametrize("total_amount, expected", [(None, "Chưa xác định"), (0, "0")])
+def test_render_email_content_invoice_total_needs_review(total_amount, expected):
+    event = {
+        "document_type": "INVOICE",
+        "ocr_result": {
+            "status": "NEEDS_REVIEW",
+            "extracted": {"total_amount": total_amount},
+        },
+    }
+
+    rendered = render_email_content(event)
+
+    assert f"Tổng tiền thanh toán: {expected}" in rendered["text"].splitlines()
+    assert "Tổng tiền thanh toán:" in rendered["html"]
+    assert f">{expected}</td>" in rendered["html"]
+
+
 def test_render_email_content_with_json_string_extracted():
     """Kiểm tra trường hợp TV3 trả extracted dạng chuỗi JSON: Lambda tự parse json.loads thành công."""
     event = {

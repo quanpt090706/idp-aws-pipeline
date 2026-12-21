@@ -183,13 +183,15 @@ def render_email_content(event: Dict[str, Any]) -> Dict[str, str]:
                 </tr>"""
                 plain_extracted_lines.append(f"Đơn vị phát hành: {vendor}")
             if "total_amount" in summary:
-                total_esc = html.escape(str(summary["total_amount"]))
+                total_amount = summary["total_amount"]
+                total_text = "Chưa xác định" if total_amount is None else str(total_amount)
+                total_esc = html.escape(total_text)
                 extracted_rows_html += f"""
                 <tr>
                     <td style="padding: 10px; border-bottom: 1px solid #e9ecef; font-weight: bold;">Tổng tiền thanh toán:</td>
                     <td style="padding: 10px; border-bottom: 1px solid #e9ecef; font-weight: bold; color: #1a73e8;">{total_esc}</td>
                 </tr>"""
-                plain_extracted_lines.append(f"Tổng tiền thanh toán: {summary['total_amount']}")
+                plain_extracted_lines.append(f"Tổng tiền thanh toán: {total_text}")
         elif raw_doc_type == "TRANSCRIPT":
             if "student_name" in summary:
                 name_esc = html.escape(str(summary["student_name"]))
